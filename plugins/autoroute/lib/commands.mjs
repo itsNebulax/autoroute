@@ -62,6 +62,7 @@ function status(config, problem, dir, session) {
     `Running now:    ${running.length ? running.map((r) => `${r.task ?? 'worker'} on ${r.alias ?? 'unknown'}`).join(', ') : 'nothing'}`,
     `Limits:         ${config.maxParallel} at once, ${config.maxAgentsPerPrompt} per prompt, ${config.maxEscalations} escalations per task`,
   ];
+  if (/opus|fable/i.test(session.get('meta', 'main')?.model ?? '')) out.push('', 'Tip: a session on Haiku or Sonnet (/model haiku, /model sonnet) costs far less, and AutoRoute can still bring in Opus when a task proves too hard.');
   if (problem) out.push('', `Warning: ${problem}. Fix ${path.join(dir, 'config.json')} or run /autoroute:config reset.`);
   if (/^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ?? '')) out.push('', 'Warning: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set, so every worker runs on one model and routing has no effect.');
   return out.join('\n');

@@ -18,8 +18,12 @@ test('agents use model aliases and cannot delegate', () => {
     const a = front(path.join(plugin, 'agents', f));
     assert.equal(`${a.name}.md`, f);
     assert.equal(a.model, a.name.split('-')[0]);
-    assert.ok(a.disallowedTools === 'Agent' || (a.tools && !/Agent|Edit|Write/.test(a.tools)), f);
+    assert.ok(a.disallowedTools === 'Agent' || (a.tools && !/Agent|Task/.test(a.tools)), f);
   }
+});
+
+test('the reviewer cannot edit', () => {
+  assert.doesNotMatch(front(path.join(plugin, 'agents', 'sonnet-reviewer.md')).tools, /Edit|Write/);
 });
 
 test('every command skill is wired to the hook', () => {

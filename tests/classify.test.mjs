@@ -144,6 +144,25 @@ test('listed items are counted', () => {
   assert.equal(classify('Do this:\n- add a login page\n- fix the footer\n1. write tests', sanitize({})).items, 3);
 });
 
+test('big jobs are recognised, small ones are not', () => {
+  const big = (p) => Boolean(classify(p, sanitize({})).big);
+  for (const p of [
+    'add JSDoc and tests to every module in src/lib',
+    'add docstrings to all functions',
+    'for each endpoint, add request validation and a test',
+    'convert all of the class components to hooks',
+    'fix the bug in a.ts, b.ts, c.ts, d.ts and e.ts',
+    'Do this:\n- add login\n- add logout\n- add signup\n- add password reset\n- add profile page',
+  ]) assert.equal(big(p), true, p);
+  for (const p of [
+    'add a login page',
+    'rename getUser to fetchUser in all files',
+    'fix the race condition in the queue',
+    'Do these:\n- rename a to b\n- add a slugify module\n- add a cart module',
+    'show all users on the page',
+  ]) assert.equal(big(p), false, p);
+});
+
 test('overrides', () => {
   assert.equal(parseOverride('route:opus fix this'), 'opus');
   assert.equal(parseOverride('fix this route:OFF'), 'off');

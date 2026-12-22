@@ -42,13 +42,16 @@ const QUESTION = /^((when|where) (is|are|was|do|does|did|should|can|will)|what|w
 // A verb that starts a clause is a request: "why does it hang? Find out and patch it".
 const CLAUSE = String.raw`(?:^|[.,;:!?\n]\s*(?:[-*•]\s+|\d+[.)]\s+)?|\b(?:and|then|please|also|(?:can|could|would) you)\s+)`;
 const REQUEST = new RegExp(`${CLAUSE}(implement|build|create|refactor|fix|rename|add|make|update|change|patch|clear|remove|delete|replace|write|find|move|split|check|merge|convert|test)\\b`);
-const REAL_WORK = new RegExp(`${CLAUSE}(implement|build|create|refactor|develop|integrate|migrate|design|debug)\\b|\\bbugs?\\b|\\badd\\b[^.,;\\n]{0,40}\\b(feature|support)\\b`);
+const REAL_WORK = new RegExp(`${CLAUSE}(implement|build|create|refactor|develop|integrate|migrate|design|debug)\\b|\\bbugs?\\b|\\badd\\b[^.,;\\n]{0,40}\\b(feature|support|tests?|validation)\\b`);
 // Languages written without spaces, and accented text long enough to be a request.
 const OTHER_LANGUAGE = (text, words) => (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}]/u.test(text) ? text.trim().length >= 10 : words >= 5 && /[^\x00-\x7f]/.test(text) && /\p{L}/u.test(text.replace(/[\x00-\x7f]/g, '')));
 
 // These can be the subject of a small edit ("rename the Parser class") as well as real work.
 const TOPICS = ['architecture', 'advanced algorithm', 'physics or animation system', 'distributed system', 'large scope'];
 const CLEARLY_SMALL = ['rename', 'typo', 'formatting', 'small docs', 'file operation', 'version bump', 'text or value change'];
+
+// Work repeated over many files. This is where a worker earns back its start-up cost.
+const BULK = /\b(every|each|all|across)( of)?( the| our| my)? ([\w-]+ ){0,2}(modules|files|components|pages|endpoints|functions|screens|services|packages|classes|routes|models|commands|module|file|component|page|endpoint|function|screen|service|package|class|route|model|command)\b/;
 
 const hits = (text, table) => table.filter(([, re]) => re.test(text)).map(([name]) => name);
 const SCAN_LIMIT = 20_000; // characters; the hook runs before every prompt
@@ -98,6 +101,9 @@ export function classify(prompt, config, { escalations = 0, force = false, size 
     context: cap(files + Math.floor(size / 1500)),
     risk: risky.length ? cap(5 + 2 * risky.length) : 0,
   };
+  // A rename or reformat is one command, however many files it touches.
+  const oneCommand = small && light.some((l) => ['rename', 'typo', 'formatting', 'file operation', 'version bump'].includes(l));
+  const big = !oneCommand && (items >= 5 || files >= 5 || BULK.test(text));
   const d = dimensions;
   const score = Math.round(3.5 * d.difficulty + 2.5 * d.reasoning + 1.5 * d.complexity + d.context + 1.5 * d.risk);
   const mode = resolveMode(config.mode, { score, risk: d.risk, escalations });
@@ -106,5 +112,5 @@ export function classify(prompt, config, { escalations = 0, force = false, size 
   const signals = [...(rule ? [`your ${rule} rule`] : []), ...(small ? light : heavy), ...risky, ...standard].slice(0, 4);
   const margin = Math.min(Math.abs(score - limit.light), Math.abs(score - limit.heavy));
   const confidence = rule ? 'high' : !known ? 'low' : margin >= 8 ? 'high' : 'medium';
-  return { kind: 'task', tier, score, mode, confidence, signals, items, dimensions };
+  return { kind: 'task', tier, score, mode, confidence, signals, items, big, dimensions };
 }

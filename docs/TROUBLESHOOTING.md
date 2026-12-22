@@ -17,7 +17,7 @@ This is normal. AutoRoute answers its commands in a hook, which uses no tokens, 
 ### Claude does the work itself
 
 - Run `/autoroute:status`. "Last estimate" shows what AutoRoute made of your last prompt. It is empty for questions, short replies, plan mode and `route:off`.
-- A single task is done directly when your session already runs on the matching model.
+- This is normal for most tasks. By default, a worker starts only for large jobs in an Opus session, for tasks that prove too hard for a cheaper session model, or when you ask for one. `/autoroute:config set delegate always` uses a worker for every task.
 - Claude makes the final decision. To insist, use `/autoroute:route <task>` or name the worker, for example "use autoroute:haiku-worker".
 
 ### The wrong model is chosen

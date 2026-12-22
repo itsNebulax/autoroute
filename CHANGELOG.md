@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- Ordinary tasks are done directly. In our measurements, 1.0.1 made small and medium tasks more expensive by using a worker for them.
+- Large repetitive jobs in an Opus session go to a single Haiku worker.
+- In a Haiku or Sonnet session, hard tasks are tried first and move to Opus when that fails.
+- New setting `delegate`. `always` brings back a worker for every task.
+- Less overhead: the plugin adds about 350 tokens to a session instead of about 470, and most prompts get no note.
+- Statistics keep a worker's result when Claude Code reports its end twice.
+- The README recommends a session model and shows what was measured.
+
 ## 1.0.1
 
 - Prompt estimates: fewer real tasks sent to Haiku, fewer small edits sent to Opus, and tasks phrased like questions are recognised.

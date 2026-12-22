@@ -1,25 +1,42 @@
 # AutoRoute
 
-AutoRoute is a Claude Code plugin that helps Claude hand each coding task to a subagent on a suitable model. By default it suggests Haiku for simple edits, Sonnet for standard programming and Opus for hard problems.
-
-It is for people who run Claude Code on a strong model and give it a mix of small and large tasks. The small ones no longer have to run on the strong model.
+AutoRoute is a Claude Code plugin for running your sessions on a cheaper model without getting stuck on hard problems. Haiku or Sonnet does the work. When a task proves too hard, AutoRoute has Claude hand it to an Opus worker. If your session runs on Opus instead, AutoRoute has large repetitive jobs handed to Haiku.
 
 ```
-> - rename getUser to fetchUser everywhere
-  - add a cart module with tests
+> add JSDoc, input validation and tests to every module in src/lib
 
-AutoRoute → Haiku (haiku-worker): rename-user · simple rename
-AutoRoute → Sonnet (sonnet-worker): cart-module · standard feature with tests
+AutoRoute → Haiku (haiku-worker): lib-hardening · repetitive work across 8 modules
 ```
 
-- **Local estimates.** A script on your computer judges each prompt by keywords and size, without calling a model.
-- **Parallel work.** Claude can split a request into independent parts, each on its own model.
-- **Escalation.** When a worker reports that a task is too hard, AutoRoute suggests a stronger model and passes the report on.
+- **Workers only when they pay off.** Starting a worker has a cost, so ordinary tasks are done directly.
+- **Escalation.** Hard tasks can move to a stronger model, along with what was already tried.
 - **Conflict guards.** Two workers cannot use the edit tools on the same file at once, and the number of workers is limited.
-- **You decide.** Add `route:opus` to a prompt to pick the worker's model, or `route:off` to skip routing.
-- **Four modes and run statistics.** Choose how readily stronger models are used, and see what ran.
+- **You decide.** Add `route:opus` to a prompt to pick a worker's model, or `route:off` to skip routing.
+- **Light.** Prompts are judged by a script on your computer, without calling a model.
 
-AutoRoute does not change your main session's model, and Claude makes the final decision to delegate. See [Limitations](#limitations).
+Claude makes the final decision to delegate, and AutoRoute cannot change your session's model for you. See [Limitations](#limitations).
+
+## Pick your session's model first
+
+This matters more than anything the plugin does. Run `/model haiku` or `/model sonnet` in Claude Code.
+
+We ran the same tasks in small demo projects and compared the cost at API prices:
+
+| Task | Opus alone | Opus + AutoRoute | Sonnet + AutoRoute | Haiku + AutoRoute |
+| --- | --- | --- | --- | --- |
+| Rename and typo | $0.20 | about the same | $0.11 | $0.01 |
+| Three small tasks | $0.34 | about the same | $0.17 | $0.01 |
+| Docs, validation and tests for 8 modules | $0.44 | $0.28 | $0.16 | $0.01 |
+| 8 command line tools with tests | $0.36 | $0.32 | $0.15 | $0.02 |
+| Find and fix race conditions | $0.46 | not measured | $0.17 | $0.02 |
+
+Every result passed its checks. The savings in the Sonnet and Haiku columns come from the cheaper model, not from the plugin: no worker was started in those runs. Haiku took much longer on the last task, about 6 minutes instead of 2.
+
+This is a small test, mostly one run per number, on easy to moderately hard tasks. [Measurements](docs/MEASUREMENTS.md) has the details, including the earlier version that made things more expensive.
+
+- **Haiku:** lowest cost. Suits clear, well-defined tasks. Check its work more closely.
+- **Sonnet:** a good default for everyday programming.
+- **Opus:** for sessions that are mostly hard problems.
 
 ## Install
 
@@ -28,8 +45,8 @@ You need [Claude Code](https://code.claude.com/docs/en/overview) and [Node.js](h
 Run these in your shell:
 
 ```
-claude plugin marketplace add amir200132001-cmd/autoroute
-claude plugin install autoroute@amir200132001-cmd
+claude plugin marketplace add itsNebulax/autoroute
+claude plugin install autoroute@itsNebulax
 ```
 
 Start a new session, or run `/reload-plugins` in an open one. Then check it with `/autoroute:status`.
@@ -66,11 +83,13 @@ Questions, short replies, plan mode and other slash commands are not routed, eve
 
 ## Modes
 
+The mode sets how readily a task counts as hard. In `performance` mode, or when `auto` picks it, a task that looks hard goes to the stronger model right away. In the others it is tried on your session's model first.
+
 | Mode | Behaviour |
 | --- | --- |
-| `eco` | Uses Opus only when several signs point to a hard task |
-| `balanced` | Haiku for simple, Sonnet for standard, Opus for hard tasks |
-| `performance` | Moves to stronger models sooner, for example on risky changes |
+| `eco` | Several signs have to point to a hard task |
+| `balanced` | One strong sign, such as a race condition, is enough |
+| `performance` | Fewer signs are needed, for example on risky changes |
 | `auto` (default) | Picks one of the three for each prompt: `performance` when security, payment or data-loss risks come together and after repeated escalations, `eco` for simple tasks, `balanced` for the rest |
 
 ## Settings
@@ -87,6 +106,7 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxParallel` | `4` | 1 to 16 workers at once |
 | `maxEscalations` | `2` | 0 to 3 per task |
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
+| `delegate` | `big` | `big`: workers only when they pay off. `always`: a worker for every task, which usually costs more |
 | `announce` | `on` | `on`, `off`: show the chosen model and reason |
 
 On some plans, Fable is billed to usage credits instead of your included usage. AutoRoute uses it only if you select it.
@@ -101,14 +121,14 @@ Rules suggest a fixed tier (`light`, `standard` or `heavy`) for prompts that con
 ## How it works
 
 1. **Estimate.** A hook scores each prompt on difficulty, reasoning, complexity, context size and risk, using keywords and size. No model is called. It is a rough guess. Questions and short replies are skipped.
-2. **Delegate.** Claude receives the estimate, reads the `route` skill once per session, splits the request where the parts are independent, and starts a worker for each part. Claude can overrule the estimate, because it reads the request and the script does not.
+2. **Delegate.** Most tasks get no note at all and are done directly. Claude gets a short note when a task looks too hard for the session's model, or when a large job on Opus could go to Haiku. Claude can overrule it, because it reads the request and the script does not.
 3. **Guard.** A second hook checks every worker launch and file edit (see below).
 4. **Escalate.** Each worker is told to end with `done`, `partial` or `escalate`. After `escalate`, AutoRoute tells Claude which stronger worker to start and forwards the earlier report to it. After an API error, it suggests resuming the same worker instead.
 
 | Worker | Model | Use |
 | --- | --- | --- |
-| `haiku-worker` | `haiku` | File operations, renames, formatting, basic docs, small fixes |
-| `sonnet-worker` | `sonnet` | Features, UI, refactoring, tests, moderate debugging |
+| `haiku-worker` | `haiku` | Large repetitive jobs that are clearly specified, simple edits. Has only file, search and shell tools |
+| `sonnet-worker` | `sonnet` | Standard programming, when you ask for it or a Haiku worker escalates |
 | `sonnet-reviewer` | `sonnet` | Code review; has no file editing tools |
 | `opus-worker` | `opus` | Architecture, algorithms, hard debugging, physics, multi-system work |
 
@@ -127,7 +147,7 @@ Models are set by alias, so Claude Code picks the current version for your accou
 
 - **The main session keeps its model.** A plugin hook cannot switch it. AutoRoute delegates to subagents instead, which is the closest supported route.
 - **Delegation is Claude's decision.** Hooks can add context to a prompt and block tool calls, but cannot force a subagent to start. Claude usually follows the estimate, not always.
-- **A worker is not free.** It starts with an empty context and the main session still plans and reads reports. `claude plugin details` estimates that the plugin adds about 470 tokens to every session and about 1,100 when the `route` skill is read. Each routed prompt also gets a short note. Routing helps most when your session runs on a strong model and the tasks vary. AutoRoute does not claim or calculate savings.
+- **A worker is not free.** It reads some 20,000 tokens or more before it starts, and the main session still plans and reads the report. `claude plugin details` estimates that the plugin itself adds about 350 tokens to every session. AutoRoute does not calculate savings for you.
 - **Token counts are limited.** Claude Code gives hooks no usage data for background workers, and only the final request for foreground ones. `stats` says so instead of estimating. Use `/usage` for real usage.
 - **File guards cover the Edit, Write and NotebookEdit tools.** Changes made through shell commands are not detected.
 - **Estimates are rough and use English keywords.** They can be wrong, and Claude can overrule them. Longer prompts in other languages are marked as low confidence. Short ones may get no estimate; `/autoroute:route <task>` routes them anyway.

@@ -1,6 +1,6 @@
 ---
 name: sonnet-worker
-description: Main worker on Sonnet for standard programming, such as features, UI, refactoring, tests and moderate debugging.
+description: Sonnet worker for standard programming when the session runs on a weaker model or the user asks for Sonnet.
 model: sonnet
 disallowedTools: Agent
 maxTurns: 100
@@ -22,7 +22,7 @@ Read the code you are about to change and its callers first. Escalate only after
 
 ## Report
 
-Your report is the only thing the main conversation sees. Give the result, the files changed, the checks run and anything unresolved. Leave out file contents and long logs.
+Your report is the only thing the main conversation sees. Keep it under 120 words when the task is done: the result, the files changed, the checks run and anything unresolved. Leave out file contents and logs. When you escalate or stop early, use the space you need to explain.
 
 End with exactly one of these lines:
 

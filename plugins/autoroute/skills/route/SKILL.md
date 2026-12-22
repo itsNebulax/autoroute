@@ -1,6 +1,6 @@
 ---
 name: route
-description: How AutoRoute splits work and delegates it to Haiku, Sonnet or Opus workers. Use before starting any autoroute worker, when an AutoRoute estimate appears with a request, or when the user asks for work to be routed to a suitable model.
+description: How to split work between several AutoRoute workers. Use for that, or when the user asks to route work to a model.
 argument-hint: "[task]"
 ---
 
@@ -21,16 +21,27 @@ Use the worker the estimate names when it fits, because the user can map tiers t
 
 ## 2. Decide whether to delegate at all
 
-The user turned AutoRoute on to have work done by the matching model, so delegating is the default, especially when this session runs on a stronger model than the task needs. Do the work here only when:
+A worker starts with an empty context and reads some 20,000 tokens or more before it does anything, and this session still plans and reads the report. For small work that costs more than doing it here.
 
-- it is a question, or needs a single tool call
-- this session already runs on the chosen model and the request is one task
+Delegate when at least one of these holds:
+
+- the user asked for a model, a worker or `/autoroute:route`
+- the task has proved too hard for the model this session runs on: two different fixes failed, or the cause stays unexplained. In `performance` mode a task that looks hard is handed over right away
+- the job is large: the same kind of work across many files, or several substantial parts
+
+A large job only saves something when it goes to a much cheaper model, which in practice means Haiku. Handing work from Opus to Sonnet did not save anything in our measurements.
+
+Do everything else directly, including short lists of small tasks. The exception is `delegate` set to `always`: the estimate then names a worker for ordinary tasks too, and that is the user's choice.
 
 Do not explore the codebase first to prepare a delegation. Look up only what you need to split the work and name the files. The worker reads the rest.
 
 ## 3. Split large requests
 
-Split only where the parts are independent: different files, and no part needs another's result. Give each part its own tier. Keep closely linked work in one worker. Run independent parts in parallel and dependent parts in order. Most requests need one to three workers.
+Use as few workers as the job allows. One worker with a lot of work costs less than several with a little each. Split when parts are independent (different files, no part needs another's result) and each part is large on its own, or when parts need different models. Do small leftover parts yourself.
+
+Repetitive, well-specified work suits Haiku even when there is a lot of it: name the pattern, the files and the check. Do parts that need their own judgement here.
+
+Run independent parts in parallel and dependent parts in order.
 
 ## 4. Write the delegation
 

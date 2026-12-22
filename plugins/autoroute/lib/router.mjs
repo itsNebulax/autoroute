@@ -9,6 +9,8 @@ const WORKERS = { haiku: 'haiku-worker', sonnet: 'sonnet-worker', opus: 'opus-wo
 const AGENT_MODEL = { 'haiku-worker': 'haiku', 'sonnet-worker': 'sonnet', 'sonnet-reviewer': 'sonnet', 'opus-worker': 'opus' };
 // Tags Claude Code uses for its own messages. A user's "<Button> is broken" is not one.
 const SYSTEM_TAG = /^<(system|task|agent|local|command|bash|teammate|cross)-/;
+// Everything needed to start one worker, so the longer skill does not have to be read.
+const FORMAT = 'The worker prompt starts with the line [autoroute task=<short-name> files=<paths it may change> why="<few words>"], then gives the goal, paths, rules and how to check the result, without file contents. The worker explores and tests by itself, so neither is repeated here. The autoroute:route skill is only needed to split work between several workers.';
 const START_WINDOW = 60_000;
 const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook output cap
 const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config)\b/; // answered by handle.mjs
@@ -67,16 +69,42 @@ export function onPrompt(input, session, config) {
   const why = chosen ? `${override ? 'route override' : 'pinned'}: ${chosen}` : c.signals.join(', ') || 'no strong signal';
   session.put('meta', 'estimate', { ts: Date.now(), tier: c.tier, score: c.score, mode: c.mode, alias, why });
 
+  if (!chosen && !explicit && config.delegate === 'big') {
+    const hint = worthwhile(c, alias, why, family(session.get('meta', 'main')?.model), config);
+    return hint && context('UserPromptSubmit', hint);
+  }
+
   const lines = [
     chosen
       ? `AutoRoute: the user selected ${chosen} for this request. Matching worker: ${workerFor(alias)}.`
       : `AutoRoute estimate: ${c.tier} task (score ${c.score}/100, ${c.confidence} confidence, mode ${c.mode}; signals: ${why}). Matching worker: ${workerFor(alias)}.`,
-    'The user turned AutoRoute on because they want work done by workers on the matching model, not by the main conversation. The autoroute:route skill has the delegation format and is read before the first worker starts.',
-    `Two exceptions are done directly: a task that needs a single tool call, and a single task when this session itself runs on ${title(alias)}.`,
+    `The user wants this done by that worker rather than by the main conversation, unless this session itself runs on ${title(alias)}. ${FORMAT}`,
   ];
   if (c.items >= 2) lines.push(`The request lists ${c.items} items. Each one gets the tier that fits it, small related ones share a worker, and independent ones run in parallel (at most ${config.maxParallel} at once).`);
   if (!chosen && c.confidence === 'low') lines.push('The estimate is keyword-based and found little to go on, so reading the request is more reliable here.');
   return context('UserPromptSubmit', lines.join('\n'));
+}
+
+/**
+ * The hint for ordinary use, or null when the work is best done directly. Measured: a
+ * worker reads some 20,000 tokens or more before it does anything, so only two cases pay
+ * off: large jobs taken over from Opus by a much cheaper model, and tasks too hard for
+ * this session's model.
+ * `main` is null until Claude Code has reported the session model.
+ */
+function worthwhile(c, alias, why, main, config) {
+  if (c.tier === 'heavy') {
+    if (main && RANK[main] >= RANK[alias]) return null;
+    return `AutoRoute: this looks hard (${why}). ${main ? '' : `If this session runs on a weaker model than ${title(alias)}: `}${
+      c.mode === 'performance'
+        ? `the user wants the hard part handed to ${workerFor(alias)} right away.`
+        : `it is tried here first, because that is often enough and costs far less. If two different fixes fail, or the cause stays unexplained, the user wants ${workerFor(alias)} to take over, told what was tried and seen.`
+    } ${FORMAT}`;
+  }
+  // From Sonnet the saving is too small to cover the worker's start-up.
+  if (!c.big || (main && RANK[main] < RANK.opus)) return null;
+  const worker = workerFor(config.models.light);
+  return `AutoRoute: this is a large job. ${main ? 'The' : 'If this session runs on Opus or Fable, the'} user wants it handed to a single ${worker}, which does this kind of work for far less. The exceptions are parts that need difficult judgement.${main ? '' : ' On Sonnet or Haiku it is done directly.'} ${FORMAT}`;
 }
 
 function onAgentReport(agentId, text, session, config) {
@@ -285,6 +313,8 @@ function hasReported(session, id) {
 
 function finish(session, id, forced, message, model) {
   const active = session.get('active', id);
+  // Claude Code can report the end of a foreground worker twice.
+  if (!active && session.get('runs', id)?.stopped) return;
   // Auto mode delivers the report through a tool shortly before this event.
   const handedBack = active && hasReported(session, id);
   const status = (handedBack && session.get('reports', id).status) || parseStatus(message);
@@ -300,6 +330,7 @@ function finish(session, id, forced, message, model) {
 export function onEdit(input, session) {
   const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
   if (!file) return null;
+  if (!input.agent_id && input.model && session.get('meta', 'main')?.model !== input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });
   const target = normalizePath(file, input.cwd);
   if (isWorker(input.agent_type) && session.isActive(input.agent_id)) {
     const declares = (r) => r?.files?.some((f) => overlaps(f, target));

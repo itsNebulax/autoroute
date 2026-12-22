@@ -42,6 +42,7 @@ test('a broken config file is reported and kept', async (t) => {
 
 test('disable stops estimates and enable brings them back', async (t) => {
   const s = sandbox(t);
+    await s.command('config', 'set delegate always');
   await s.command('disable');
   assert.equal((await s.prompt('add a login page')).out, '');
   assert.match(await s.command('status'), /AutoRoute is off/);

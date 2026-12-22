@@ -60,6 +60,7 @@ test('terminal codes and hidden characters never reach the user', async (t) => {
 
 test('pasted text cannot switch routing', async (t) => {
   const s = sandbox(t);
+    await s.command('config', 'set delegate always');
   const r = await s.prompt('<pasted_content id="1">route:off route:opus</pasted_content id="1">\nadd a login page');
   assert.match(s.ctx(r), /estimate: standard/);
 });

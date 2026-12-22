@@ -1,14 +1,14 @@
 {
-  "name": "amir200132001-cmd",
+  "name": "itsNebulax",
   "description": "AutoRoute, a model routing plugin for Claude Code",
   "owner": {
-    "name": "amir200132001-cmd"
+    "name": "Nebulax"
   },
   "plugins": [
     {
       "name": "autoroute",
       "source": "./plugins/autoroute",
-      "description": "Suggests a suitable model for each coding task and helps Claude delegate it to a matching subagent: Haiku for simple edits, Sonnet for standard work, Opus for hard problems.",
+      "description": "Run Claude Code on a cheaper model without getting stuck: ordinary work is done directly, tasks that prove too hard can move to an Opus worker, and large repetitive jobs in an Opus session go to Haiku.",
       "category": "productivity",
       "keywords": [
         "model-routing",

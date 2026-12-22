@@ -1,6 +1,6 @@
 # AutoRoute
 
-AutoRoute helps Claude Code hand each coding task to a subagent on a suitable model: Haiku for simple edits, Sonnet for standard programming, Opus for hard problems. A small local script estimates every prompt without calling a model, and Claude decides whether to delegate. When a worker reports that a task is too hard, AutoRoute suggests a stronger model. Your main session keeps its own model.
+AutoRoute is for running Claude Code sessions on a cheaper model, such as Haiku or Sonnet, without getting stuck on hard problems. Ordinary work is done directly. When a task proves too hard, AutoRoute has Claude hand it to an Opus worker. In an Opus session, large repetitive jobs go to a Haiku worker. Claude makes the final decision, and you choose the session model yourself with `/model`.
 
 It needs Node.js 20 or later on PATH and works with your normal Claude Code sign-in, with no API key.
 

@@ -30,6 +30,7 @@ describe('hooks', { concurrency: 4 }, () => {
 
   test('prompts: estimate, override, and the ones left alone', async (t) => {
     const s = sandbox(t);
+    await s.command('config', 'set delegate always');
     assert.match(s.ctx(await s.prompt('rename foo to bar in a.js')), /light task.*haiku-worker/);
     assert.match(s.ctx(await s.prompt('route:opus rename foo to bar')), /user selected opus.*opus-worker/);
     for (const p of ['route:off add a page', '/clear', 'what is this?', '<system-thing>add a page</system-thing>']) assert.equal((await s.prompt(p)).out, '', p);
@@ -42,6 +43,7 @@ describe('hooks', { concurrency: 4 }, () => {
 
   test('prompts that start with a paste, editor context or a path are routed', async (t) => {
     const s = sandbox(t);
+    await s.command('config', 'set delegate always');
     for (const p of [
       '<pasted_content id="1">\nTypeError: x\n</pasted_content id="1">\nfix this bug in the cart',
       '<ide_opened_file>src/a.ts</ide_opened_file>\n<ide_selection>x</ide_selection>\nadd a login page',
@@ -339,5 +341,51 @@ describe('hooks', { concurrency: 4 }, () => {
     await s.hook('PostToolUse', { tool_name: 'SubagentHandback', agent_id: 'a1', agent_type: 'autoroute:haiku-worker', tool_input: { message: `${'x'.repeat(20_000)}\nAUTOROUTE_STATUS: escalate - hard` } });
     await s.stop('a1', 'haiku-worker', undefined);
     assert.match(await s.command('stats'), /escalate 1/);
+  });
+
+  test('ordinary tasks get no hint, large and too-hard ones do', async (t) => {
+    const s = sandbox(t);
+    const big = 'add tests for every module in src';
+    const hard = 'fix the race condition in save()';
+    const small = ['add a login page', 'rename a to b', 'Do these:\n- fix the header\n- add a footer'];
+    for (const p of small) assert.equal((await s.prompt(p)).out, '', p);
+    // Session model unknown: the hint says when it applies.
+    assert.match(s.ctx(await s.prompt(big)), /large job\. If this session runs on Opus or Fable.*single autoroute:haiku-worker/);
+    assert.match(s.ctx(await s.prompt(hard)), /weaker model than Opus: it is tried here first.*autoroute:opus-worker to take over/);
+
+    const on = (model) => s.hook('PostModelSwitch', { to_model: model });
+    await on('claude-opus-5-5');
+    assert.equal((await s.prompt(hard)).out, '');
+    assert.match(s.ctx(await s.prompt(big)), /haiku-worker/);
+    assert.match(await s.command('status'), /Tip: a session on Haiku or Sonnet/);
+    await on('claude-sonnet-5-5');
+    assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
+    assert.equal((await s.prompt(big)).out, '');
+    assert.doesNotMatch(await s.command('status'), /Tip/);
+    await on('claude-haiku-5-5');
+    assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
+    assert.equal((await s.prompt(big)).out, '');
+    assert.match(s.ctx(await s.prompt('route:sonnet add a login page')), /selected sonnet/);
+    await s.command('mode', 'performance');
+    assert.match(s.ctx(await s.prompt(hard)), /handed to autoroute:opus-worker right away/);
+  });
+
+  test('the session model is learned from an edit', async (t) => {
+    const s = sandbox(t);
+    await s.hook('PreToolUse', { tool_name: 'Edit', model: 'claude-opus-5-5', tool_input: { file_path: 'x.js' } });
+    assert.equal((await s.prompt('fix the race condition in save()')).out, '');
+  });
+
+  test('delegate always brings back a worker for every task', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set delegate always');
+    assert.match(s.ctx(await s.prompt('add a login page')), /Matching worker: autoroute:sonnet-worker/);
+  });
+
+  test('a second stop event does not change the result', async (t) => {
+    const s = sandbox(t);
+    await s.run('haiku-worker', 'x', 'a1', 'AUTOROUTE_STATUS: done');
+    await s.stop('a1', 'haiku-worker', undefined);
+    assert.match(await s.command('stats'), /Results: +done 1\n/);
   });
 });
