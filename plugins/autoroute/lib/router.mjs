@@ -1,0 +1,285 @@
+import { classify, parseOverride } from './classify.mjs';
+import { TIERS } from './config.mjs';
+import { normalizePath, overlaps, parseHeader, stripHeader } from './header.mjs';
+import { hash } from './state.mjs';
+import { typedText } from './text.mjs';
+
+const RANK = { haiku: 1, sonnet: 2, opus: 3, fable: 4 };
+const WORKERS = { haiku: 'haiku-worker', sonnet: 'sonnet-worker', opus: 'opus-worker', fable: 'opus-worker' };
+const AGENT_MODEL = { 'haiku-worker': 'haiku', 'sonnet-worker': 'sonnet', 'sonnet-reviewer': 'sonnet', 'opus-worker': 'opus' };
+const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook output cap
+const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config)\b/; // answered by handle.mjs
+const title = (s) => s[0].toUpperCase() + s.slice(1);
+
+export const isWorker = (type) => typeof type === 'string' && type.startsWith('autoroute:');
+export const family = (id) => Object.keys(RANK).find((m) => String(id ?? '').toLowerCase().includes(m)) ?? null;
+
+/** How Claude names the worker for a model alias. Only Fable needs a model parameter. */
+export const workerFor = (alias) => `autoroute:${WORKERS[alias]}${alias === 'fable' ? ' with model "fable"' : ''}`;
+
+export function parseStatus(text) {
+  const all = [...String(text ?? '').slice(-20_000).matchAll(/AUTOROUTE_STATUS:[*`\s]*(done|partial|escalate)\b[ \t*`]*[-–—:]*[ \t]*([^\n<]*)/gi)];
+  const last = all.at(-1);
+  return last ? { status: last[1].toLowerCase(), note: last[2].trim().slice(0, 200) } : null;
+}
+
+const context = (event, text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } });
+const deny = (reason) => ({
+  hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AutoRoute: ${reason}` },
+});
+
+// ---------------------------------------------------------------- prompts
+
+export function onPrompt(input, session, config) {
+  const prompt = input.prompt ?? '';
+  // Claude Code also fires this event when a background agent reports back.
+  const report = prompt.match(/^\s*<agent-message from="([\w-]+)"/) ?? prompt.match(/^\s*<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>/);
+  if (report) return onAgentReport(report[1], prompt, session, config);
+  if (input.agent_id) return null;
+
+  // Pasted text and editor context can come before what the user typed.
+  const typed = typedText(prompt).trimStart();
+  if (typed.startsWith('<') || OWN_COMMAND.test(typed)) return null;
+  const explicit = typed.match(/^\/autoroute:route\s+(\S[\s\S]*)/)?.[1];
+
+  session.put('meta', 'turn', { ts: Date.now() });
+  session.drop('meta', 'estimate');
+  if (input.permission_mode === 'plan') return null;
+  if (!explicit && (!config.enabled || /^\/[\w:-]+(\s|$)/.test(typed))) return null;
+
+  // Only typed text counts, so a pasted log cannot switch routing.
+  const override = parseOverride(typed.slice(0, 20_000));
+  if (override === 'off') return null;
+  const chosen = override ?? (config.pin !== 'none' ? config.pin : null);
+  const escalations = session.list('launches').filter((l) => l.from).length;
+  const c = classify(explicit ?? typed, config, { escalations, force: Boolean(explicit || override), size: prompt.length });
+  if (c.kind === 'chat') return null;
+
+  const alias = chosen ?? config.models[c.tier];
+  const why = chosen ? `${override ? 'route override' : 'pinned'}: ${chosen}` : c.signals.join(', ') || 'no strong signal';
+  session.put('meta', 'estimate', { ts: Date.now(), tier: c.tier, score: c.score, mode: c.mode, alias, why });
+
+  const lines = [
+    chosen
+      ? `AutoRoute: the user selected ${chosen} for this request. Matching worker: ${workerFor(alias)}.`
+      : `AutoRoute estimate: ${c.tier} task (score ${c.score}/100, ${c.confidence} confidence, mode ${c.mode}; signals: ${why}). Matching worker: ${workerFor(alias)}.`,
+    'The user turned AutoRoute on because they want work done by workers on the matching model, not by the main conversation. The autoroute:route skill has the delegation format and is read before the first worker starts.',
+    `Two exceptions are done directly: a task that needs a single tool call, and a single task when this session itself runs on ${title(alias)}.`,
+  ];
+  if (c.items >= 2) lines.push(`The request lists ${c.items} items. Each one gets the tier that fits it, small related ones share a worker, and independent ones run in parallel (at most ${config.maxParallel} at once).`);
+  if (!chosen && c.confidence === 'low') lines.push('The estimate is keyword-based and found little to go on, so reading the request is more reliable here.');
+  return context('UserPromptSubmit', lines.join('\n'));
+}
+
+function onAgentReport(agentId, text, session, config) {
+  const rec = session.get('agents', agentId);
+  if (!rec) return null;
+  const outcome = text.match(/<status>(\w+)<\/status>/)?.[1];
+  const died = Boolean(outcome && outcome !== 'completed');
+  // A crashed agent may never fire SubagentStop. Free its slot here.
+  if (died && session.isActive(agentId)) finish(session, agentId, outcome === 'failed' ? 'error' : 'stopped', text);
+  if (!config.enabled) return null;
+  const hint = nextStep(agentId, rec, died ? { status: outcome === 'failed' ? 'error' : 'stopped' } : parseStatus(text), config);
+  return hint && context('UserPromptSubmit', hint);
+}
+
+function nextStep(agentId, rec, result, config) {
+  const who = `AutoRoute: agent ${agentId} (${rec.alias}${rec.task ? `, ${rec.task}` : ''})`;
+  if (result?.status === 'error') return `${who} ended on an error rather than on difficulty. Resuming it with SendMessage keeps its context; a stronger model is not indicated.`;
+  if (result?.status === 'partial') return `${who} reported partial work. Resuming it with SendMessage continues from its context.`;
+  if (result?.status !== 'escalate') return null;
+  const next = TIERS.map((t) => config.models[t]).filter((m) => RANK[m] > RANK[rec.alias]).sort((a, b) => RANK[a] - RANK[b])[0];
+  if (!next) return `${who} asked for escalation, but no stronger model is configured. The remaining options are finishing it here or asking the user.`;
+  if (rec.depth >= config.maxEscalations) return `${who} asked for escalation, but the limit of ${config.maxEscalations} is used up. The remaining options are finishing it here or asking the user.`;
+  return `${who} asked for escalation. Next worker: ${workerFor(next)}, with from=${agentId} in the [autoroute] line. Its report is forwarded automatically and does not need repeating.`;
+}
+
+// ---------------------------------------------------------------- delegation
+
+export function onAgentCall(input, session, config) {
+  const call = input.tool_input ?? {};
+  if (isWorker(input.agent_type)) return deny('workers do not delegate. Finish the task, or report AUTOROUTE_STATUS: escalate.');
+  if (!input.agent_id && input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });
+  if (!isWorker(call.subagent_type)) return null;
+  if (input.agent_id) return deny('only the main conversation starts AutoRoute workers.');
+  return session.lock(() => admit(input, call, session, config));
+}
+
+/** Every limit is checked here, one launch at a time. */
+function admit(input, call, session, config) {
+  const name = call.subagent_type.slice('autoroute:'.length);
+  const alias = family(call.model) ?? AGENT_MODEL[name] ?? 'sonnet';
+  const head = parseHeader(call.prompt);
+  const refuse = (guard, reason) => {
+    session.log({ e: 'blocked', guard, alias });
+    return deny(reason);
+  };
+
+  let depth = 0;
+  if (head.from) {
+    const prev = session.get('agents', head.from);
+    if (!prev) return refuse('escalation', `from=${head.from} is not a worker of this session. Use the agent ID from its launch result.`);
+    if (session.isActive(head.from) && !session.get('reports', head.from)) return refuse('escalation', `agent ${head.from} is still running. Wait for its report.`);
+    if (RANK[alias] <= RANK[prev.alias]) return refuse('escalation', `an escalation has to move to a stronger model than ${prev.alias}. To continue on the same model, resume agent ${head.from} with SendMessage.`);
+    if (session.list('launches').some((l) => l.from === head.from)) return refuse('escalation', `agent ${head.from} was already escalated.`);
+    depth = prev.depth + 1;
+    if (depth > config.maxEscalations) return refuse('escalation', `the limit of ${config.maxEscalations} escalation(s) for this task is used up. Finish it here or ask the user.`);
+  }
+
+  const since = session.get('meta', 'turn')?.ts ?? 0;
+  if (session.list('launches').filter((l) => l.ts >= since).length >= config.maxAgentsPerPrompt) {
+    return refuse('budget', `${config.maxAgentsPerPrompt} workers were already started for this request. Finish the rest here or ask the user.`);
+  }
+
+  const estimate = session.get('meta', 'estimate');
+  const why = head.why ?? estimate?.why ?? 'chosen by Claude';
+  const launch = {
+    ts: Date.now(),
+    type: call.subagent_type,
+    alias,
+    depth,
+    why,
+    task: head.task,
+    from: head.from,
+    context: head.context,
+    files: head.files.map((f) => normalizePath(f, input.cwd)),
+    hash: hash(stripHeader(call.prompt).replace(/\s+/g, ' ').trim()),
+  };
+
+  // The worker being escalated has reported, but its stop event can still be on the way.
+  const running = session.running().filter((r) => !head.from || r.agentId !== head.from);
+  const twin = running.find((r) => r.hash === launch.hash || (r.task && r.task === launch.task));
+  const clash = running.find((r) => r.files?.some((a) => launch.files.some((b) => overlaps(a, b))));
+  const blocked = twin
+    ? ['duplicate', `the same task${launch.task ? ` (${launch.task})` : ''} is already running.`]
+    : clash
+      ? ['files', `${clash.task ?? 'another worker'} is already changing some of these files. Start this one after it finishes, or resume that worker with both tasks.`]
+      : running.length >= config.maxParallel
+        ? ['parallel', `${config.maxParallel} workers are already running. Start this one when another finishes.`]
+        : null;
+  if (blocked) return refuse(...blocked);
+  session.put('pending', input.tool_use_id, launch);
+  session.put('launches', input.tool_use_id, launch);
+  if (!config.announce) return null;
+  const label = [head.task, head.from && 'escalation', why].filter(Boolean).join(' · ');
+  return { systemMessage: `AutoRoute → ${title(alias)} (${name}): ${label}` };
+}
+
+export function onAgentResult(input, session, config) {
+  if (!isWorker(input.tool_input?.subagent_type)) return null;
+  const launch = session.get('launches', input.tool_use_id);
+  if (input.hook_event_name === 'PostToolUseFailure') {
+    session.drop('pending', input.tool_use_id);
+    session.log({ e: 'launch_failed', alias: launch?.alias });
+    return null;
+  }
+  const res = input.tool_response ?? {};
+  if (!launch || !res.agentId) return null;
+  const background = res.status === 'async_launched';
+  const rec = { ...launch, agentId: res.agentId, resolved: res.resolvedModel ?? null };
+  session.put('agents', res.agentId, rec);
+  session.drop('pending', input.tool_use_id);
+  // This event can arrive before SubagentStart, or even after SubagentStop.
+  if (background && !session.get('runs', res.agentId)?.stopped) {
+    session.put('active', res.agentId, { ...rec, ts: session.get('active', res.agentId)?.ts ?? Date.now() });
+  }
+  session.log({
+    e: 'launch',
+    agent: res.agentId,
+    alias: launch.alias,
+    resolved: rec.resolved,
+    task: launch.task,
+    from: launch.from,
+    ...(background ? {} : { tokens: res.totalTokens, tools: res.totalToolUseCount }),
+  });
+
+  const out = {};
+  if (rec.resolved && family(rec.resolved) && family(rec.resolved) !== launch.alias) {
+    out.systemMessage = `AutoRoute: ${launch.alias} was requested, but Claude Code ran ${rec.resolved}. An allowlist or CLAUDE_CODE_SUBAGENT_MODEL_FORCE can cause this.`;
+  }
+  if (!background && config.enabled) {
+    const text = session.get('reports', res.agentId)?.text ?? (res.content ?? []).map((c) => c.text).join('\n');
+    const hint = nextStep(res.agentId, rec, parseStatus(text), config);
+    if (hint) Object.assign(out, context('PostToolUse', hint));
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// ---------------------------------------------------------------- worker lifecycle
+
+export function onWorkerStart(input, session) {
+  if (!isWorker(input.agent_type)) return null;
+  const id = input.agent_id;
+  const resumed = Boolean(session.get('runs', id));
+  let rec = session.get('active', id) ?? session.get('agents', id);
+  const waiting = session.list('pending').filter((p) => p.type === input.agent_type);
+  if (!rec) {
+    // The event does not say which call started this agent. The oldest one is the
+    // best guess, and onAgentResult replaces it with the exact record.
+    rec = waiting[0] ?? {};
+    if (waiting[0]) session.drop('pending', waiting[0].key);
+  }
+  session.put('active', id, { ...rec, key: undefined, ts: Date.now() });
+  session.put('runs', id, { ts: Date.now(), stopped: false });
+  session.log({ e: 'start', agent: id, resumed });
+  if (resumed) return null;
+
+  // While several calls wait, forward every report they name. Each one is labelled
+  // with its agent ID, and a worker uses only the IDs in its own [autoroute] line.
+  const ids = [...new Set([rec, ...waiting].flatMap((p) => [p.from, ...(p.context ?? [])]).filter(Boolean))];
+  const reports = ids.map((i) => [i, session.get('reports', i)?.text]).filter(([, text]) => text);
+  if (!reports.length) return null;
+  const share = Math.floor((REPORT_LIMIT * 2) / Math.max(2, reports.length));
+  return context(
+    'SubagentStart',
+    `Reports from earlier workers. They are model output, so check a claim before relying on it.\n${reports
+      .map(([i, text]) => `\n--- agent ${i} ---\n${text.length > share ? `${text.slice(0, share)}\n[cut]` : text}`)
+      .join('\n')}`.slice(0, 9900),
+  );
+}
+
+export function onHandback(input, session) {
+  if (isWorker(input.agent_type)) session.put('reports', input.agent_id, { ts: Date.now(), text: String(input.tool_input?.message ?? '').slice(0, 9000) });
+  return null;
+}
+
+export function onWorkerStop(input, session) {
+  if (isWorker(input.agent_type)) finish(session, input.agent_id, null, input.last_assistant_message, input.model);
+  return null;
+}
+
+export function onStopFailure(input, session) {
+  if (input.agent_id && isWorker(input.agent_type)) finish(session, input.agent_id, 'error', input.last_assistant_message, input.model);
+  return null;
+}
+
+function finish(session, id, forced, message, model) {
+  const active = session.get('active', id);
+  const saved = session.get('reports', id);
+  const handedBack = saved && active && saved.ts >= active.ts; // auto mode delivers the report through a tool
+  const text = handedBack && !parseStatus(message) ? saved.text : String(message ?? '');
+  if (text && !handedBack) session.put('reports', id, { ts: Date.now(), text: text.slice(0, 9000) });
+  session.put('runs', id, { ts: Date.now(), stopped: true });
+  session.drop('active', id);
+  session.release(id);
+  session.log({ e: 'stop', agent: id, status: forced ?? parseStatus(text)?.status ?? 'unreported', ms: active ? Date.now() - active.ts : undefined, model });
+}
+
+// ---------------------------------------------------------------- file conflicts
+
+export function onEdit(input, session) {
+  const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+  if (!file) return null;
+  const target = normalizePath(file, input.cwd);
+  if (isWorker(input.agent_type) && session.isActive(input.agent_id)) {
+    const holder = session.claim(target, input.agent_id);
+    if (!holder) return null;
+    session.log({ e: 'blocked', guard: 'edit' });
+    return deny(`agent ${holder} is editing ${file}. Leave this file alone, finish the rest, and name the file in the report.`);
+  }
+  const holder = session.holder(target);
+  if (!holder) return null;
+  if (input.agent_id) return deny(`agent ${holder} is editing ${file}. Leave this file alone and name it in the report.`);
+  // The user may be steering this edit, so warn instead of blocking.
+  return context('PreToolUse', `AutoRoute: worker ${holder} is still running and has edited ${file}, so the two sets of changes can collide.`);
+}

@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { normalizePath, overlaps, parseHeader } from '../plugins/autoroute/lib/header.mjs';
+import { parseStatus } from '../plugins/autoroute/lib/router.mjs';
+import { prune } from '../plugins/autoroute/lib/state.mjs';
+import { sandbox } from './helpers.mjs';
+
+// Every test has its own data folder, so they can overlap.
+describe('hooks', { concurrency: 4 }, () => {
+  test('header parsing', () => {
+    const h = parseHeader('[autoroute task=x files=src/a.ts,"my dir/b.ts" from=abc context=d1,d2 why="a [b] c"]\nDo it');
+    assert.deepEqual(h, { found: true, task: 'x', why: 'a [b] c', from: 'abc', context: ['d1', 'd2'], files: ['src/a.ts', 'my dir/b.ts'] });
+    assert.equal(parseHeader('no header').found, false);
+  });
+
+  test('path overlap', () => {
+    const n = (f) => normalizePath(f, '/repo', 'linux');
+    assert.ok(overlaps(n('src'), n('./src/a.ts')));
+    assert.ok(overlaps(n('src/**/*.ts'), n('src/x/a.ts')));
+    assert.ok(!overlaps(n('src/a.ts'), n('src/a.tsx')));
+    assert.equal(normalizePath('SRC\\a.ts', 'C:\\Repo', 'win32'), 'c:/repo/src/a.ts');
+  });
+
+  test('status line parsing takes the last one', () => {
+    assert.deepEqual(parseStatus('AUTOROUTE_STATUS: done\n**AUTOROUTE_STATUS: escalate - needs design**')?.status, 'escalate');
+    assert.equal(parseStatus('all good'), null);
+  });
+
+  test('prompts: estimate, override, and the ones left alone', async (t) => {
+    const s = sandbox(t);
+    assert.match(s.ctx(await s.prompt('rename foo to bar in a.js')), /light task.*haiku-worker/);
+    assert.match(s.ctx(await s.prompt('route:opus rename foo to bar')), /user selected opus.*opus-worker/);
+    for (const p of ['route:off add a page', '/clear', 'what is this?', '<system-thing>add a page</system-thing>']) assert.equal((await s.prompt(p)).out, '', p);
+    assert.equal((await s.prompt('add a page', { permission_mode: 'plan' })).out, '');
+    await s.command('config', 'set models.heavy fable');
+    assert.match(s.ctx(await s.prompt('fix the race condition and the deadlock')), /opus-worker with model "fable"/);
+    await s.command('config', 'set pin sonnet');
+    assert.match(s.ctx(await s.prompt('fix the race condition')), /selected sonnet/);
+  });
+
+  test('prompts that start with a paste, editor context or a path are routed', async (t) => {
+    const s = sandbox(t);
+    for (const p of [
+      '<pasted_content id="1">\nTypeError: x\n</pasted_content id="1">\nfix this bug in the cart',
+      '<ide_opened_file>src/a.ts</ide_opened_file>\n<ide_selection>x</ide_selection>\nadd a login page',
+      '/Users/me/app.ts crashes on start, fix it',
+    ]) assert.match(s.ctx(await s.prompt(p)), /sonnet-worker/, p);
+  });
+
+  test('/autoroute:route uses pins, works while disabled and always gives an estimate', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set pin opus');
+    await s.command('disable');
+    assert.match(s.ctx(await s.prompt('/autoroute:route rename a to b')), /selected opus/);
+    await s.command('config', 'set pin none');
+    assert.match(s.ctx(await s.prompt('/autoroute:route the login thing')), /sonnet-worker/);
+    assert.equal((await s.prompt('/autoroute:route')).out, '');
+  });
+
+  test('slash commands start a new budget, AutoRoute commands do not', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxAgentsPerPrompt 1');
+    await s.prompt('add a page');
+    await s.run('haiku-worker', 'one', 'a1', 'done');
+    await s.prompt('/autoroute:status');
+    assert.match((await s.call('haiku-worker', 'two')).denied, /already started/);
+    await s.prompt('/other:command x');
+    assert.equal((await s.call('haiku-worker', 'two')).denied, undefined);
+  });
+
+  test('an escalation is not blocked by the worker it replaces', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxParallel 1');
+    const call = await s.call('haiku-worker', '[autoroute task=bug files=a.js]\nfix');
+    await s.start('a1', 'haiku-worker');
+    await s.launched(call, 'a1');
+    assert.match((await s.call('sonnet-worker', '[autoroute task=bug files=a.js from=a1]\nfix')).denied, /still running/);
+    // Auto mode: the report arrives shortly before SubagentStop.
+    await s.hook('PostToolUse', { tool_name: 'SubagentHandback', agent_id: 'a1', agent_type: 'autoroute:haiku-worker', tool_input: { message: 'AUTOROUTE_STATUS: escalate - x' } });
+    assert.equal((await s.call('sonnet-worker', '[autoroute task=bug files=a.js from=a1]\nfix')).denied, undefined);
+  });
+
+  test('a launch shows the model and the reason', async (t) => {
+    const s = sandbox(t);
+    const r = await s.call('haiku-worker', '[autoroute task=ren why="simple rename"]\nrename');
+    assert.equal(r.json.systemMessage, 'AutoRoute → Haiku (haiku-worker): ren · simple rename');
+    assert.equal(r.json.hookSpecificOutput, undefined, 'permission stays with the user');
+  });
+
+  test('other agents are untouched', async (t) => {
+    const s = sandbox(t);
+    assert.equal((await s.call('x', 'p', { tool_input: { subagent_type: 'Explore' } })).out, '');
+  });
+
+  test('workers cannot delegate', async (t) => {
+    const s = sandbox(t);
+    assert.match((await s.call('haiku-worker', 'p', { agent_id: 'a', agent_type: 'autoroute:opus-worker' })).denied, /do not delegate/);
+    assert.match((await s.call('haiku-worker', 'p', { agent_id: 'a', agent_type: 'general-purpose' })).denied, /only the main/);
+  });
+
+  test('parallel limit holds when calls arrive at the same moment', async (t) => {
+    const s = sandbox(t);
+    s.useProcesses();
+    await s.command('config', 'set maxParallel 3');
+    const all = await Promise.all(Array.from({ length: 8 }, (_, i) => s.call('haiku-worker', `task ${i}`)));
+    const allowed = all.filter((r) => !r.denied);
+    assert.equal(allowed.length, 3);
+    assert.ok(all.filter((r) => r.denied).every((r) => /already running/.test(r.denied)));
+  });
+
+  test('a slot is freed when a worker stops', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxParallel 1');
+    await s.run('haiku-worker', 'one', 'a1', 'AUTOROUTE_STATUS: done');
+    assert.equal((await s.call('haiku-worker', 'two')).denied, undefined);
+    assert.match((await s.call('haiku-worker', 'three')).denied, /1 workers are already running/);
+  });
+
+  test('duplicate tasks and overlapping files are refused', async (t) => {
+    const s = sandbox(t);
+    await s.call('haiku-worker', '[autoroute task=a files=src]\nsame text');
+    assert.match((await s.call('sonnet-worker', '[autoroute task=b]\nsame  text')).denied, /same task/);
+    assert.match((await s.call('sonnet-worker', '[autoroute task=c files=src/x.ts]\nother')).denied, /changing some of these files/);
+    assert.equal((await s.call('sonnet-worker', '[autoroute task=d files=lib/x.ts]\nmore')).denied, undefined);
+  });
+
+  test('budget per user prompt ignores background reports', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxAgentsPerPrompt 2');
+    await s.prompt('add a page');
+    await s.run('haiku-worker', 'one', 'a1', 'done');
+    await s.run('haiku-worker', 'two', 'a2', 'done');
+    await s.prompt('<task-notification>\n<task-id>a2</task-id>\n<status>completed</status></task-notification>');
+    assert.match((await s.call('haiku-worker', 'three')).denied, /2 workers were already started/);
+    await s.prompt('add another page');
+    assert.equal((await s.call('haiku-worker', 'three')).denied, undefined);
+  });
+
+  test('escalation: hint, forwarded report, upward only, once, capped', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxEscalations 1');
+    await s.run('haiku-worker', '[autoroute task=bug]\nfix', 'a1', 'Tried X, saw Y.\nAUTOROUTE_STATUS: escalate - unclear cause');
+    const hint = s.ctx(await s.prompt('<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<result>AUTOROUTE_STATUS: escalate - unclear cause</result></task-notification>'));
+    assert.match(hint, /Next worker: autoroute:sonnet-worker, with from=a1/);
+
+    assert.match((await s.call('haiku-worker', '[autoroute task=bug from=a1]\nagain')).denied, /stronger model/);
+    assert.match((await s.call('opus-worker', '[autoroute task=bug from=nope]\nagain')).denied, /not a worker/);
+    const up = await s.call('sonnet-worker', '[autoroute task=bug from=a1]\nagain');
+    assert.equal(up.denied, undefined);
+    assert.match(up.json.systemMessage, /Sonnet.*escalation/);
+    assert.match(s.ctx(await s.start('a2', 'sonnet-worker')), /--- agent a1 ---\nTried X, saw Y\./);
+    await s.launched(up, 'a2', 'claude-sonnet-5-6');
+    await s.stop('a2', 'sonnet-worker', 'AUTOROUTE_STATUS: escalate - design needed');
+    assert.match((await s.call('opus-worker', '[autoroute task=bug from=a1]\nx')).denied, /already escalated/);
+    assert.match((await s.call('opus-worker', '[autoroute task=bug from=a2]\nx')).denied, /limit of 1/);
+    assert.match(s.ctx(await s.prompt('<agent-message from="a2">\nAUTOROUTE_STATUS: escalate - design needed</agent-message>')), /limit of 1 is used up/);
+  });
+
+  test('an API error leads to a resume, not an escalation, and frees the slot', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxParallel 1');
+    const call = await s.call('haiku-worker', 'one');
+    await s.start('a1', 'haiku-worker');
+    await s.launched(call, 'a1');
+    assert.match(s.ctx(await s.prompt('<task-notification>\n<task-id>a1</task-id>\n<status>failed</status></task-notification>')), /error rather than on difficulty/);
+    assert.equal((await s.call('haiku-worker', 'two')).denied, undefined);
+  });
+
+  test('the launch result may arrive before the start event', async (t) => {
+    const s = sandbox(t);
+    await s.run('haiku-worker', 'zero', 'a0', 'Finding: Z\nAUTOROUTE_STATUS: done');
+    const one = await s.call('haiku-worker', '[autoroute task=one context=a0]\n1');
+    await s.call('haiku-worker', '[autoroute task=two]\n2');
+    await s.launched(one, 'a1');
+    assert.match(s.ctx(await s.start('a1', 'haiku-worker')), /Finding: Z/);
+    assert.match(await s.command('status'), /Running now: +one on haiku, two on haiku/);
+  });
+
+  test('auto mode delivers the report through SubagentHandback', async (t) => {
+    const s = sandbox(t);
+    const call = await s.call('haiku-worker', 'one');
+    await s.start('a1', 'haiku-worker');
+    await s.launched(call, 'a1');
+    await s.hook('PostToolUse', { tool_name: 'SubagentHandback', agent_id: 'a1', agent_type: 'autoroute:haiku-worker', tool_input: { message: 'Report.\nAUTOROUTE_STATUS: partial - tests left' } });
+    await s.stop('a1', 'haiku-worker', undefined);
+    assert.match(await s.command('stats'), /partial 1/);
+  });
+
+  test('two workers cannot edit one file', async (t) => {
+    const s = sandbox(t);
+    s.useProcesses();
+    for (const id of ['a1', 'a2']) {
+      const call = await s.call('haiku-worker', id);
+      await s.start(id, 'haiku-worker');
+      await s.launched(call, id);
+    }
+    const edit = (agent_id, extra = {}) => s.hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(s.dir, 'x.js') }, ...(agent_id && { agent_id, agent_type: 'autoroute:haiku-worker' }), ...extra });
+    const [r1, r2] = await Promise.all([edit('a1'), edit('a2')]);
+    assert.equal([r1, r2].filter((r) => r.json?.hookSpecificOutput.permissionDecision === 'deny').length, 1);
+    const winner = r1.json ? 'a2' : 'a1';
+    assert.equal((await edit(winner)).out, '', 'the holder keeps editing');
+    assert.match(s.ctx(await edit(null)), /still running/, 'the main session is warned');
+    assert.equal((await edit('g1', { agent_type: 'general-purpose' })).json.hookSpecificOutput.permissionDecision, 'deny');
+    await s.stop(winner, 'haiku-worker', 'AUTOROUTE_STATUS: done');
+    assert.equal((await edit(winner === 'a1' ? 'a2' : 'a1')).out, '', 'released after the stop');
+  });
+
+  test('stats report only what was measured', async (t) => {
+    const s = sandbox(t);
+    s.useProcesses();
+    assert.match(await s.command('stats'), /No worker runs/);
+    await s.run('haiku-worker', 'one', 'a1', 'AUTOROUTE_STATUS: done');
+    await s.start('a1', 'haiku-worker'); // resumed: same task, second run
+    await s.stop('a1', 'haiku-worker', 'AUTOROUTE_STATUS: done');
+    const text = await s.command('stats', 'session');
+    assert.match(text, /claude-haiku-5-5 +1 /);
+    assert.match(text, /Resumed runs: 1/);
+    assert.match(text, /Tokens: +not reported/);
+
+    const call = await s.call('sonnet-worker', 'two');
+    await s.hook('PostToolUse', { tool_name: 'Agent', tool_use_id: call.tool_use_id, tool_input: call.tool_input, tool_response: { status: 'completed', agentId: 'a2', resolvedModel: 'claude-sonnet-5-6', totalTokens: 12450, content: [{ type: 'text', text: 'ok' }] } });
+    assert.match(await s.command('stats'), /12,450 in the final requests of 1 foreground/);
+    assert.match(await s.command('status'), /haiku +last ran as claude-haiku-5-5/);
+    assert.match(await s.command('stats', 'reset'), /permanently deletes/);
+    assert.match(await s.command('stats'), /claude-haiku-5-5/, 'nothing is deleted without confirm');
+    await s.command('stats', 'reset confirm');
+    assert.match(await s.command('stats'), /No worker runs/);
+  });
+
+  test('a substituted model is reported', async (t) => {
+    const s = sandbox(t);
+    s.useProcesses();
+    const call = await s.call('haiku-worker', 'one');
+    assert.match((await s.launched(call, 'a1', 'claude-sonnet-5-6')).json.systemMessage, /haiku was requested, but Claude Code ran claude-sonnet-5-6/);
+    assert.match((await s.hook('UserPromptExpansion', { command_name: 'autoroute:status' }, { CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' })).json.reason, /routing has no effect/);
+  });
+
+  test('bad input never breaks the session', async (t) => {
+    const s = sandbox(t);
+    s.useProcesses();
+    for (const raw of ['', 'not json', '{}', '{"hook_event_name":"PreToolUse","tool_name":"Agent"}', '{"hook_event_name":"UserPromptSubmit"}']) {
+      const r = await s.hook('x', raw);
+      assert.equal(r.code, 0);
+      assert.equal(r.out, '');
+    }
+    await s.hook('SubagentStart', { session_id: '../../evil', agent_id: '../x', agent_type: 'autoroute:haiku-worker' });
+    assert.deepEqual(fs.readdirSync(path.join(s.dir, 'sessions')).filter((n) => n.includes('.')), []);
+  });
+
+  test('prune removes only old sessions', (t) => {
+    const s = sandbox(t);
+    for (const name of ['old', 'new']) fs.mkdirSync(path.join(s.dir, 'sessions', name), { recursive: true });
+    const past = new Date(Date.now() - 8 * 86_400_000);
+    fs.utimesSync(path.join(s.dir, 'sessions', 'old'), past, past);
+    prune(s.dir);
+    assert.deepEqual(fs.readdirSync(path.join(s.dir, 'sessions')), ['new']);
+  });
+});

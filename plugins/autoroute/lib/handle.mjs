@@ -1,0 +1,45 @@
+import { runCommand } from './commands.mjs';
+import { loadConfig } from './config.mjs';
+import * as router from './router.mjs';
+import { Session, prune } from './state.mjs';
+
+/** Takes one hook event and returns the JSON to print, or null for no output. */
+export function handle(input, dir) {
+  const session = new Session(dir, input.session_id);
+  const config = () => loadConfig(dir).config;
+  switch (input.hook_event_name) {
+    case 'SessionStart':
+      if (input.source === 'startup') prune(dir);
+      if (input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });
+      return null;
+    case 'PostModelSwitch':
+      if (input.to_model) session.put('meta', 'main', { ts: Date.now(), model: input.to_model });
+      return null;
+    case 'UserPromptSubmit':
+      return router.onPrompt(input, session, config());
+    case 'UserPromptExpansion': {
+      let text;
+      try {
+        text = runCommand(String(input.command_name).replace(/^autoroute:/, ''), input.command_args, dir, session);
+      } catch (err) {
+        text = `AutoRoute could not finish this command: ${err.message}`;
+      }
+      // Blocking the expansion shows the answer without spending a model request.
+      return text && { decision: 'block', reason: text, hookSpecificOutput: { hookEventName: 'UserPromptExpansion', suppressOriginalPrompt: true } };
+    }
+    case 'PreToolUse':
+      return input.tool_name === 'Agent' ? router.onAgentCall(input, session, config()) : router.onEdit(input, session);
+    case 'PostToolUse':
+      return input.tool_name === 'SubagentHandback' ? router.onHandback(input, session) : router.onAgentResult(input, session, config());
+    case 'PostToolUseFailure':
+      return router.onAgentResult(input, session, config());
+    case 'SubagentStart':
+      return router.onWorkerStart(input, session);
+    case 'SubagentStop':
+      return router.onWorkerStop(input, session);
+    case 'StopFailure':
+      return router.onStopFailure(input, session);
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "amir200132001-cmd",
+  "description": "AutoRoute, a model routing plugin for Claude Code",
+  "owner": { "name": "amir200132001-cmd" },
+  "plugins": [
+    {
+      "name": "autoroute",
+      "source": "./plugins/autoroute",
+      "description": "Delegates each task to the most suitable model and escalates only when needed",
+      "category": "productivity",
+      "keywords": ["model-routing", "subagents", "delegation"]
+    }
+  ]
+}

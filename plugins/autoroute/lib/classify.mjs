@@ -1,0 +1,99 @@
+// Deterministic classifier: no model call, no network, a few milliseconds.
+import { typedText, withoutCode } from './text.mjs';
+
+const LIGHT = [
+  ['rename', /\brenam(e|ing)\b/],
+  ['typo', /\b(typos?|misspell\w*|spelling)\b/],
+  ['formatting', /\b(re-?format|formatting|prettier|indent\w*|whitespace|sort (the )?imports)\b/],
+  ['small docs', /\b(changelog|docstrings?|jsdoc|code comments?|(add|fix|update) (a |the )?(comments?|readme))\b/],
+  ['file operation', /\b(move|copy|delete|remove) (the |this |these |all )?([\w./-]+ )?(files?|folders?|director(y|ies))\b/],
+  ['version bump', /\bbump\b/],
+  ['small change', /\b(one-?liner?|trivial|tiny|quick (fix|change|edit)|change (the )?(text|label|color|colour))\b/],
+];
+const STANDARD = [
+  ['implementation', /\b(implement|build|create|develop|write|add|make|generate)\b/],
+  ['refactoring', /\b(refactor\w*|clean ?up|extract|restructure|simplif\w+)\b/],
+  ['debugging', /\b(debug|fix|bug|error|broken|crash\w*|fail(s|ing|ed)?|doesn'?t work)\b/],
+  ['UI', /\b(ui|component|page|screen|button|form|layout|css|responsive)\b/],
+  ['review', /\b(review|audit)\b/],
+  ['tests', /\b(tests?|coverage)\b/],
+  ['change', /\b(update|change|convert|integrate|migrate|optimi[sz]e|improve|replace|set ?up|configure|design|redesign|investigate|port|run)\b/],
+];
+const HEAVY = [
+  ['architecture', /\b(architect\w*|system design|design (a|the) (system|platform|protocol))\b/],
+  ['advanced algorithm', /\b(algorithms?|dynamic programming|parser|compiler|interpreter|np-hard|pathfinding|constraint solver)\b/],
+  ['concurrency', /\b(race conditions?|deadlocks?|concurren\w+|lock-?free|thread.?safe\w*)\b/],
+  ['difficult debugging', /\b(intermittent\w*|flaky|heisenbug|memory leaks?|root cause|segfault|can'?t figure out|still (broken|failing|crash\w*)|tried everything)\b/],
+  ['physics or animation system', /\b(physics|inverse kinematics|ragdolls?|rigid ?bod(y|ies)|animation (system|engine|blending)|procedural animation|collision (system|detection))\b/],
+  ['distributed system', /\b(distributed|consensus|microservices?|event sourcing|sharding|replication)\b/],
+  ['large scope', /\b(from scratch|entire (codebase|project|app)|whole (codebase|project)|large-scale|production-ready|rewrite the)\b/],
+  ['multi-system integration', /\b(multi-?system|multiple (systems|services|apis)|end-to-end)\b/],
+];
+const RISK = [
+  ['security', /\b(auth\w*|security|encrypt\w*|crypto\w*|passwords?|permissions?|vulnerab\w*)\b/],
+  ['money', /\b(payments?|billing|checkout|invoic\w*|purchases?)\b/],
+  ['data safety', /\b(data ?loss|schema migrations?|migrate (the )?(database|data)|drop table|production (data|database))\b/],
+];
+const QUESTION = /^(what|why|how|when|where|who|which|is|are|does|did|do (you|i|we|they)|can you (explain|tell)|could you (explain|tell)|explain|tell me|show me)\b/;
+
+// These can be the subject of a small edit ("rename the Parser class") as well as real work.
+const TOPICS = ['architecture', 'advanced algorithm', 'physics or animation system', 'distributed system'];
+const CLEARLY_SMALL = ['rename', 'typo', 'formatting', 'small docs', 'file operation', 'version bump'];
+
+const hits = (text, table) => table.filter(([, re]) => re.test(text)).map(([name]) => name);
+const SCAN_LIMIT = 20_000; // characters; the hook runs before every prompt
+const cap = (n) => Math.min(10, n);
+
+const LIMITS = {
+  eco: { light: 24, heavy: 60 },
+  balanced: { light: 20, heavy: 45 },
+  performance: { light: 10, heavy: 32 },
+};
+
+/** `route:opus` picks a model for one prompt; `route:off` skips routing for it. */
+export function parseOverride(prompt) {
+  return prompt.match(/(?:^|\s)route:(haiku|sonnet|opus|fable|off)\b/i)?.[1].toLowerCase() ?? null;
+}
+
+export function resolveMode(mode, { score, risk, escalations = 0 }) {
+  if (mode !== 'auto') return mode;
+  if (risk >= 9 || escalations >= 2) return 'performance';
+  return score < 24 ? 'eco' : 'balanced';
+}
+
+export function classify(prompt, config, { escalations = 0, force = false, size = prompt.length } = {}) {
+  // Pasted logs and code add context size, but their words are not the request.
+  const text = withoutCode(typedText(prompt)).slice(0, SCAN_LIMIT).toLowerCase();
+  const items = (text.match(/^[ \t]*(?:[-*•]|\d{1,3}[.)])[ \t]+\S/gm) ?? []).length;
+  const words = text.split(/\s+/).filter(Boolean).length;
+  const files = new Set(text.match(/\b[\w/\\-]{1,200}\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|luau?|css|html|json|ya?ml|toml|md|sql|sh|ps1|vue|svelte|swift|kt)\b/g) ?? []).size;
+
+  const light = hits(text, LIGHT);
+  const standard = hits(text, STANDARD);
+  const heavy = hits(text, HEAVY);
+  const risky = hits(text, RISK);
+  const rule = ['heavy', 'standard', 'light'].find((t) => config.rules[t].some((s) => text.includes(s.toLowerCase())));
+
+  const question = QUESTION.test(text.trim()) && !/\b(implement|build|create|refactor|fix|rename)\b/.test(text);
+  const known = light.length + standard.length + heavy.length > 0;
+  if (!force && !rule && (question || (!known && words < 8))) return { kind: 'chat' };
+
+  const onlyTopic = heavy.length === 1 && TOPICS.includes(heavy[0]) && light.some((l) => CLEARLY_SMALL.includes(l)) && !/\b(implement|build|create|design|rewrite)\b/.test(text);
+  const small = light.length > 0 && (heavy.length === 0 || onlyTopic) && items < 3 && words < 60;
+  const dimensions = {
+    difficulty: small ? 1 : heavy.length ? cap(7 + heavy.length) : 5,
+    reasoning: small ? 0 : heavy.length ? cap(6 + 2 * heavy.length) : 3,
+    complexity: cap(items + Math.max(0, standard.length - 2)),
+    context: cap(files + Math.floor(size / 1500)),
+    risk: risky.length ? cap(5 + 2 * risky.length) : 0,
+  };
+  const d = dimensions;
+  const score = Math.round(3.5 * d.difficulty + 2.5 * d.reasoning + 1.5 * d.complexity + d.context + 1.5 * d.risk);
+  const mode = resolveMode(config.mode, { score, risk: d.risk, escalations });
+  const limit = LIMITS[mode];
+  const tier = rule ?? (score < limit.light ? 'light' : score >= limit.heavy ? 'heavy' : 'standard');
+  const signals = [...(rule ? [`your ${rule} rule`] : []), ...(small ? light : heavy), ...risky, ...standard].slice(0, 4);
+  const margin = Math.min(Math.abs(score - limit.light), Math.abs(score - limit.heavy));
+  const confidence = rule ? 'high' : !known ? 'low' : margin >= 8 ? 'high' : 'medium';
+  return { kind: 'task', tier, score, mode, confidence, signals, items, dimensions };
+}

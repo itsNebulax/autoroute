@@ -1,0 +1,49 @@
+# Troubleshooting
+
+### A command says the hooks are not active
+
+The AutoRoute hook did not run. Check these in order:
+
+1. `node --version` prints 20 or later in the shell you start Claude Code from.
+2. You ran `/reload-plugins` or started a new session after installing.
+3. `disableAllHooks` is not set in your Claude Code settings, and your organization does not restrict hooks.
+
+`/hooks` lists the hooks Claude Code has loaded.
+
+### Command output starts with "operation blocked by hook"
+
+This is normal. AutoRoute answers its commands in a hook, which uses no tokens, and Claude Code labels such answers this way.
+
+### Claude does the work itself
+
+- Run `/autoroute:status`. "Last estimate" shows what AutoRoute made of your last prompt. It is empty for questions, short replies, plan mode and `route:off`.
+- A single task is done directly when your session already runs on the matching model.
+- Claude makes the final decision. To insist, use `/autoroute:route <task>` or name the worker, for example "use autoroute:haiku-worker".
+
+### The wrong model is chosen
+
+Add `route:opus` (or another model) to the prompt. If it happens often, add a rule such as `/autoroute:config add-rule heavy ledger`, or change the mode.
+
+### A worker runs on a different model than requested
+
+AutoRoute shows a notice when this happens. Possible causes:
+
+- `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set, which puts every subagent on one model.
+- Your organization's `availableModels` list does not include the model.
+- Your session runs on another version of the same family. Subagents then use the session's version.
+
+### "AutoRoute: ... workers are already running"
+
+A limit was reached and Claude will continue when a worker finishes. If nothing is running, a worker probably ended without telling Claude Code. Its place is freed after 2 hours, or at once in a new session. You can also raise `maxParallel`.
+
+### An edit is refused because another worker has the file
+
+Two workers tried to change one file. The refused worker names the file in its report, and Claude handles it afterwards.
+
+### Reset everything
+
+`/autoroute:config reset` restores the settings, and `/autoroute:stats reset confirm` deletes the statistics.
+
+### Report a bug
+
+Internal errors never stop your session. The latest one is saved as `last-error.txt` in the plugin's data folder under `~/.claude/plugins/data/`. Include it in the report, along with the output of `claude --version` and `node --version`. Check it for private paths first.
