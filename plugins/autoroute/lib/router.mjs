@@ -7,6 +7,9 @@ import { typedText } from './text.mjs';
 const RANK = { haiku: 1, sonnet: 2, opus: 3, fable: 4 };
 const WORKERS = { haiku: 'haiku-worker', sonnet: 'sonnet-worker', opus: 'opus-worker', fable: 'opus-worker' };
 const AGENT_MODEL = { 'haiku-worker': 'haiku', 'sonnet-worker': 'sonnet', 'sonnet-reviewer': 'sonnet', 'opus-worker': 'opus' };
+// Tags Claude Code uses for its own messages. A user's "<Button> is broken" is not one.
+const SYSTEM_TAG = /^<(system|task|agent|local|command|bash|teammate|cross)-/;
+const START_WINDOW = 60_000;
 const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook output cap
 const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config)\b/; // answered by handle.mjs
 const title = (s) => s[0].toUpperCase() + s.slice(1);
@@ -33,13 +36,18 @@ const deny = (reason) => ({
 export function onPrompt(input, session, config) {
   const prompt = input.prompt ?? '';
   // Claude Code also fires this event when a background agent reports back.
-  const report = prompt.match(/^\s*<agent-message from="([\w-]+)"/) ?? prompt.match(/^\s*<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>/);
-  if (report) return onAgentReport(report[1], prompt, session, config);
+  if (/^\s*<(agent-message from=|task-notification>)/.test(prompt)) {
+    const hints = prompt.split(/^(?=<agent-message from=|<task-notification>)/m).map((part) => {
+      const id = part.match(/^\s*<agent-message from="([\w-]+)"/)?.[1] ?? part.match(/<task-id>([\w-]+)<\/task-id>/)?.[1];
+      return id && onAgentReport(id, part, session, config);
+    });
+    return hints.some(Boolean) ? context('UserPromptSubmit', hints.filter(Boolean).join('\n')) : null;
+  }
   if (input.agent_id) return null;
 
   // Pasted text and editor context can come before what the user typed.
   const typed = typedText(prompt).trimStart();
-  if (typed.startsWith('<') || OWN_COMMAND.test(typed)) return null;
+  if (SYSTEM_TAG.test(typed) || OWN_COMMAND.test(typed)) return null;
   const explicit = typed.match(/^\/autoroute:route\s+(\S[\s\S]*)/)?.[1];
 
   session.put('meta', 'turn', { ts: Date.now() });
@@ -51,7 +59,7 @@ export function onPrompt(input, session, config) {
   const override = parseOverride(typed.slice(0, 20_000));
   if (override === 'off') return null;
   const chosen = override ?? (config.pin !== 'none' ? config.pin : null);
-  const escalations = session.list('launches').filter((l) => l.from).length;
+  const escalations = session.list('agents').filter((a) => a.from).length;
   const c = classify(explicit ?? typed, config, { escalations, force: Boolean(explicit || override), size: prompt.length });
   if (c.kind === 'chat') return null;
 
@@ -79,8 +87,7 @@ function onAgentReport(agentId, text, session, config) {
   // A crashed agent may never fire SubagentStop. Free its slot here.
   if (died && session.isActive(agentId)) finish(session, agentId, outcome === 'failed' ? 'error' : 'stopped', text);
   if (!config.enabled) return null;
-  const hint = nextStep(agentId, rec, died ? { status: outcome === 'failed' ? 'error' : 'stopped' } : parseStatus(text), config);
-  return hint && context('UserPromptSubmit', hint);
+  return nextStep(agentId, rec, died ? { status: outcome === 'failed' ? 'error' : 'stopped' } : parseStatus(text), config);
 }
 
 function nextStep(agentId, rec, result, config) {
@@ -119,15 +126,15 @@ function admit(input, call, session, config) {
   if (head.from) {
     const prev = session.get('agents', head.from);
     if (!prev) return refuse('escalation', `from=${head.from} is not a worker of this session. Use the agent ID from its launch result.`);
-    if (session.isActive(head.from) && !session.get('reports', head.from)) return refuse('escalation', `agent ${head.from} is still running. Wait for its report.`);
+    if (session.isActive(head.from) && !hasReported(session, head.from)) return refuse('escalation', `agent ${head.from} is still running. Wait for its report.`);
     if (RANK[alias] <= RANK[prev.alias]) return refuse('escalation', `an escalation has to move to a stronger model than ${prev.alias}. To continue on the same model, resume agent ${head.from} with SendMessage.`);
-    if (session.list('launches').some((l) => l.from === head.from)) return refuse('escalation', `agent ${head.from} was already escalated.`);
+    if (session.started().some((l) => l.from === head.from)) return refuse('escalation', `agent ${head.from} was already escalated.`);
     depth = prev.depth + 1;
     if (depth > config.maxEscalations) return refuse('escalation', `the limit of ${config.maxEscalations} escalation(s) for this task is used up. Finish it here or ask the user.`);
   }
 
   const since = session.get('meta', 'turn')?.ts ?? 0;
-  if (session.list('launches').filter((l) => l.ts >= since).length >= config.maxAgentsPerPrompt) {
+  if (session.started().filter((l) => l.ts >= since).length >= config.maxAgentsPerPrompt) {
     return refuse('budget', `${config.maxAgentsPerPrompt} workers were already started for this request. Finish the rest here or ask the user.`);
   }
 
@@ -142,7 +149,8 @@ function admit(input, call, session, config) {
     task: head.task,
     from: head.from,
     context: head.context,
-    files: head.files.map((f) => normalizePath(f, input.cwd)),
+    // A reviewer only reads, so its files stay free for others.
+    files: name === 'sonnet-reviewer' ? [] : head.files.map((f) => normalizePath(f, input.cwd)),
     hash: hash(stripHeader(call.prompt).replace(/\s+/g, ' ').trim()),
   };
 
@@ -165,18 +173,23 @@ function admit(input, call, session, config) {
   return { systemMessage: `AutoRoute → ${title(alias)} (${name}): ${label}` };
 }
 
+/** Undo a launch that failed or was denied, so it does not use up any limit. */
+export function onLaunchFailed(input, session) {
+  if (!isWorker(input.tool_input?.subagent_type)) return null;
+  const launch = session.get('launches', input.tool_use_id);
+  session.drop('pending', input.tool_use_id);
+  session.drop('launches', input.tool_use_id);
+  if (launch) session.log({ e: 'launch_failed', alias: launch.alias });
+  return null;
+}
+
 export function onAgentResult(input, session, config) {
   if (!isWorker(input.tool_input?.subagent_type)) return null;
   const launch = session.get('launches', input.tool_use_id);
-  if (input.hook_event_name === 'PostToolUseFailure') {
-    session.drop('pending', input.tool_use_id);
-    session.log({ e: 'launch_failed', alias: launch?.alias });
-    return null;
-  }
   const res = input.tool_response ?? {};
   if (!launch || !res.agentId) return null;
   const background = res.status === 'async_launched';
-  const rec = { ...launch, agentId: res.agentId, resolved: res.resolvedModel ?? null };
+  const rec = { ...launch, call: input.tool_use_id, agentId: res.agentId, resolved: res.resolvedModel ?? null };
   session.put('agents', res.agentId, rec);
   session.drop('pending', input.tool_use_id);
   // This event can arrive before SubagentStart, or even after SubagentStop.
@@ -198,8 +211,8 @@ export function onAgentResult(input, session, config) {
     out.systemMessage = `AutoRoute: ${launch.alias} was requested, but Claude Code ran ${rec.resolved}. An allowlist or CLAUDE_CODE_SUBAGENT_MODEL_FORCE can cause this.`;
   }
   if (!background && config.enabled) {
-    const text = session.get('reports', res.agentId)?.text ?? (res.content ?? []).map((c) => c.text).join('\n');
-    const hint = nextStep(res.agentId, rec, parseStatus(text), config);
+    const status = session.get('reports', res.agentId)?.status ?? parseStatus((res.content ?? []).map((c) => c.text).join('\n'));
+    const hint = nextStep(res.agentId, rec, status, config);
     if (hint) Object.assign(out, context('PostToolUse', hint));
   }
   return Object.keys(out).length ? out : null;
@@ -209,6 +222,10 @@ export function onAgentResult(input, session, config) {
 
 export function onWorkerStart(input, session) {
   if (!isWorker(input.agent_type)) return null;
+  return session.lock(() => begin(input, session));
+}
+
+function begin(input, session) {
   const id = input.agent_id;
   const resumed = Boolean(session.get('runs', id));
   let rec = session.get('active', id) ?? session.get('agents', id);
@@ -226,7 +243,9 @@ export function onWorkerStart(input, session) {
 
   // While several calls wait, forward every report they name. Each one is labelled
   // with its agent ID, and a worker uses only the IDs in its own [autoroute] line.
-  const ids = [...new Set([rec, ...waiting].flatMap((p) => [p.from, ...(p.context ?? [])]).filter(Boolean))];
+  const linked = new Set(session.list('agents').map((a) => a.call));
+  const unlinked = rec.agentId ? [] : session.list('launches').filter((l) => l.type === input.agent_type && Date.now() - l.ts < START_WINDOW && !linked.has(l.key));
+  const ids = [...new Set([rec, ...unlinked].flatMap((p) => [p.from, ...(p.context ?? [])]).filter(Boolean))];
   const reports = ids.map((i) => [i, session.get('reports', i)?.text]).filter(([, text]) => text);
   if (!reports.length) return null;
   const share = Math.floor((REPORT_LIMIT * 2) / Math.max(2, reports.length));
@@ -239,7 +258,7 @@ export function onWorkerStart(input, session) {
 }
 
 export function onHandback(input, session) {
-  if (isWorker(input.agent_type)) session.put('reports', input.agent_id, { ts: Date.now(), text: String(input.tool_input?.message ?? '').slice(0, 9000) });
+  if (isWorker(input.agent_type)) saveReport(session, input.agent_id, String(input.tool_input?.message ?? ''));
   return null;
 }
 
@@ -253,16 +272,27 @@ export function onStopFailure(input, session) {
   return null;
 }
 
+function saveReport(session, id, text) {
+  // The end holds the status and open points, so a long report loses its middle.
+  const short = text.length > 9000 ? `${text.slice(0, 6500)}\n[cut]\n${text.slice(-2400)}` : text;
+  session.put('reports', id, { ts: Date.now(), text: short, status: parseStatus(text) });
+}
+
+/** True when the worker has reported since it last started. */
+function hasReported(session, id) {
+  return (session.get('reports', id)?.ts ?? 0) >= (session.get('active', id)?.ts ?? 1);
+}
+
 function finish(session, id, forced, message, model) {
   const active = session.get('active', id);
-  const saved = session.get('reports', id);
-  const handedBack = saved && active && saved.ts >= active.ts; // auto mode delivers the report through a tool
-  const text = handedBack && !parseStatus(message) ? saved.text : String(message ?? '');
-  if (text && !handedBack) session.put('reports', id, { ts: Date.now(), text: text.slice(0, 9000) });
+  // Auto mode delivers the report through a tool shortly before this event.
+  const handedBack = active && hasReported(session, id);
+  const status = (handedBack && session.get('reports', id).status) || parseStatus(message);
+  if (message && !handedBack) saveReport(session, id, String(message));
   session.put('runs', id, { ts: Date.now(), stopped: true });
   session.drop('active', id);
   session.release(id);
-  session.log({ e: 'stop', agent: id, status: forced ?? parseStatus(text)?.status ?? 'unreported', ms: active ? Date.now() - active.ts : undefined, model });
+  session.log({ e: 'stop', agent: id, status: forced ?? status?.status ?? 'unreported', ms: active ? Date.now() - active.ts : undefined, model });
 }
 
 // ---------------------------------------------------------------- file conflicts
@@ -272,10 +302,12 @@ export function onEdit(input, session) {
   if (!file) return null;
   const target = normalizePath(file, input.cwd);
   if (isWorker(input.agent_type) && session.isActive(input.agent_id)) {
-    const holder = session.claim(target, input.agent_id);
+    const declares = (r) => r?.files?.some((f) => overlaps(f, target));
+    const reserved = !declares(session.get('active', input.agent_id)) && session.list('active').find((r) => r.key !== input.agent_id && session.isActive(r.key) && declares(r));
+    const holder = reserved ? reserved.key : session.claim(target, input.agent_id);
     if (!holder) return null;
     session.log({ e: 'blocked', guard: 'edit' });
-    return deny(`agent ${holder} is editing ${file}. Leave this file alone, finish the rest, and name the file in the report.`);
+    return deny(`${file} belongs to agent ${holder}, which is still running. Leave this file alone, finish the rest, and name the file in the report.`);
   }
   const holder = session.holder(target);
   if (!holder) return null;

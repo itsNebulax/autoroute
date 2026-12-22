@@ -4,11 +4,12 @@ import { typedText, withoutCode } from './text.mjs';
 const LIGHT = [
   ['rename', /\brenam(e|ing)\b/],
   ['typo', /\b(typos?|misspell\w*|spelling)\b/],
-  ['formatting', /\b(re-?format|formatting|prettier|indent\w*|whitespace|sort (the )?imports)\b/],
+  ['formatting', /\b(re-?format|(fix|correct|clean up) (the )?([\w-]+ )?formatting|format (the |this |all )?(code|files?|project)|prettier|indentation|whitespace|sort (the )?imports)\b/],
   ['small docs', /\b(changelog|docstrings?|jsdoc|code comments?|(add|fix|update) (a |the )?(comments?|readme))\b/],
-  ['file operation', /\b(move|copy|delete|remove) (the |this |these |all )?([\w./-]+ )?(files?|folders?|director(y|ies))\b/],
+  ['file operation', /\b(move|copy|delete|remove) (the |this |these |all )?([\w./-]+ ){0,3}(files?|folders?|director(y|ies))\b/],
   ['version bump', /\bbump\b/],
-  ['small change', /\b(one-?liner?|trivial|tiny|quick (fix|change|edit)|change (the )?(text|label|color|colour))\b/],
+  ['text or value change', /\b(rewrite|reword|rephrase) (the |this )?([\w-]+ ){0,3}(paragraph|sentence|message|text|title|wording)\b|\bfix (the |a |this )?(broken |dead )?links?\b|\bset (the )?[\w.-]+ to [\w.-]+/],
+  ['small change', /\b(one-?liner?|trivial|tiny|quick (fix|change|edit)|(change|update) (the )?([\w-]+ ){0,2}(text|label|colou?r|year|wording))\b/],
 ];
 const STANDARD = [
   ['implementation', /\b(implement|build|create|develop|write|add|make|generate)\b/],
@@ -21,24 +22,33 @@ const STANDARD = [
 ];
 const HEAVY = [
   ['architecture', /\b(architect\w*|system design|design (a|the) (system|platform|protocol))\b/],
-  ['advanced algorithm', /\b(algorithms?|dynamic programming|parser|compiler|interpreter|np-hard|pathfinding|constraint solver)\b/],
-  ['concurrency', /\b(race conditions?|deadlocks?|concurren\w+|lock-?free|thread.?safe\w*)\b/],
+  ['advanced algorithm', /\b(dynamic programming|np-hard|constraint solver)\b/],
+  ['concurrency', /\b(race conditions?|deadlocks?|lock-?free|thread.?safe\w*)\b/],
   ['difficult debugging', /\b(intermittent\w*|flaky|heisenbug|memory leaks?|root cause|segfault|can'?t figure out|still (broken|failing|crash\w*)|tried everything)\b/],
-  ['physics or animation system', /\b(physics|inverse kinematics|ragdolls?|rigid ?bod(y|ies)|animation (system|engine|blending)|procedural animation|collision (system|detection))\b/],
-  ['distributed system', /\b(distributed|consensus|microservices?|event sourcing|sharding|replication)\b/],
-  ['large scope', /\b(from scratch|entire (codebase|project|app)|whole (codebase|project)|large-scale|production-ready|rewrite the)\b/],
-  ['multi-system integration', /\b(multi-?system|multiple (systems|services|apis)|end-to-end)\b/],
+  ['physics or animation system', /\b(physics (system|engine|simulation)|inverse kinematics|ragdolls?|rigid ?bod(y|ies)|animation (system|engine|blending)|procedural animation|collision (system|detection))\b/],
+  ['distributed system', /\b(distributed (system|\w+ (queue|lock|cache))|event sourcing|sharding)\b/],
+  ['large scope', /\b(from scratch|entire (codebase|project|app)|whole (codebase|project)|large-scale|production-ready|rewrite (the |our )?([\w-]+ )?(app|application|engine|backend|frontend|module|system|service|server))\b/],
+  ['multi-system integration', /\b(multi-?system|multiple (systems|services|apis)|end-to-end(?! tests?\b))\b/],
 ];
+// Hard to build, but often only mentioned: "add a button to the parser screen".
+const HARD_TO_BUILD =
+  /\b(implement|design|build|create|develop|optimi[sz]e|write (an?|our|the))\b(?! (an? |the )?(unit |integration )?(tests?|docs?|documentation|page|button|link)\b)[^.,;\n]{0,40}\b(algorithms?|parser|compiler|interpreter|pathfinding|physics|concurren\w+|consensus|replication|microservices?|distributed)\b/;
 const RISK = [
   ['security', /\b(auth\w*|security|encrypt\w*|crypto\w*|passwords?|permissions?|vulnerab\w*)\b/],
   ['money', /\b(payments?|billing|checkout|invoic\w*|purchases?)\b/],
   ['data safety', /\b(data ?loss|schema migrations?|migrate (the )?(database|data)|drop table|production (data|database))\b/],
 ];
-const QUESTION = /^(what|why|how|when|where|who|which|is|are|does|did|do (you|i|we|they)|can you (explain|tell)|could you (explain|tell)|explain|tell me|show me)\b/;
+const QUESTION = /^((when|where) (is|are|was|do|does|did|should|can|will)|what|why|how|who|which|is|are|does|did|do (you|i|we|they)|can you (explain|tell)|could you (explain|tell)|explain|tell me|show me)\b/;
+// A verb that starts a clause is a request: "why does it hang? Find out and patch it".
+const CLAUSE = String.raw`(?:^|[.,;:!?\n]\s*(?:[-*•]\s+|\d+[.)]\s+)?|\b(?:and|then|please|also|(?:can|could|would) you)\s+)`;
+const REQUEST = new RegExp(`${CLAUSE}(implement|build|create|refactor|fix|rename|add|make|update|change|patch|clear|remove|delete|replace|write|find|move|split|check|merge|convert|test)\\b`);
+const REAL_WORK = new RegExp(`${CLAUSE}(implement|build|create|refactor|develop|integrate|migrate|design|debug)\\b|\\bbugs?\\b|\\badd\\b[^.,;\\n]{0,40}\\b(feature|support)\\b`);
+// Languages written without spaces, and accented text long enough to be a request.
+const OTHER_LANGUAGE = (text, words) => (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}]/u.test(text) ? text.trim().length >= 10 : words >= 5 && /[^\x00-\x7f]/.test(text) && /\p{L}/u.test(text.replace(/[\x00-\x7f]/g, '')));
 
 // These can be the subject of a small edit ("rename the Parser class") as well as real work.
-const TOPICS = ['architecture', 'advanced algorithm', 'physics or animation system', 'distributed system'];
-const CLEARLY_SMALL = ['rename', 'typo', 'formatting', 'small docs', 'file operation', 'version bump'];
+const TOPICS = ['architecture', 'advanced algorithm', 'physics or animation system', 'distributed system', 'large scope'];
+const CLEARLY_SMALL = ['rename', 'typo', 'formatting', 'small docs', 'file operation', 'version bump', 'text or value change'];
 
 const hits = (text, table) => table.filter(([, re]) => re.test(text)).map(([name]) => name);
 const SCAN_LIMIT = 20_000; // characters; the hook runs before every prompt
@@ -71,15 +81,16 @@ export function classify(prompt, config, { escalations = 0, force = false, size 
   const light = hits(text, LIGHT);
   const standard = hits(text, STANDARD);
   const heavy = hits(text, HEAVY);
+  if (!heavy.length && HARD_TO_BUILD.test(text)) heavy.push('advanced algorithm');
   const risky = hits(text, RISK);
   const rule = ['heavy', 'standard', 'light'].find((t) => config.rules[t].some((s) => text.includes(s.toLowerCase())));
 
-  const question = QUESTION.test(text.trim()) && !/\b(implement|build|create|refactor|fix|rename)\b/.test(text);
+  const question = QUESTION.test(text.trim()) && !REQUEST.test(text);
   const known = light.length + standard.length + heavy.length > 0;
-  if (!force && !rule && (question || (!known && words < 8))) return { kind: 'chat' };
+  if (!force && !rule && (question || (!known && words < 8 && !REQUEST.test(text) && !OTHER_LANGUAGE(text, words)))) return { kind: 'chat' };
 
-  const onlyTopic = heavy.length === 1 && TOPICS.includes(heavy[0]) && light.some((l) => CLEARLY_SMALL.includes(l)) && !/\b(implement|build|create|design|rewrite)\b/.test(text);
-  const small = light.length > 0 && (heavy.length === 0 || onlyTopic) && items < 3 && words < 60;
+  const onlyTopic = heavy.length === 1 && TOPICS.includes(heavy[0]) && light.some((l) => CLEARLY_SMALL.includes(l));
+  const small = light.length > 0 && (heavy.length === 0 || onlyTopic) && !REAL_WORK.test(text) && items < 3 && words < 60;
   const dimensions = {
     difficulty: small ? 1 : heavy.length ? cap(7 + heavy.length) : 5,
     reasoning: small ? 0 : heavy.length ? cap(6 + 2 * heavy.length) : 3,

@@ -42,7 +42,7 @@ Add client-side validation to the login form. ...
 ```
 
 - `task`: a short unique name
-- `files`: files or folders the worker may change. AutoRoute refuses a worker whose files overlap with a running one
+- `files`: files or folders the worker may change. AutoRoute refuses a worker whose files overlap with a running one. For a reviewer, these are the files to review
 - `why`: a few words on the choice, shown to the user
 - `context`: agent IDs of finished workers whose reports this one needs. AutoRoute forwards those reports, so do not paste them
 - `from`: agent ID of the worker being escalated

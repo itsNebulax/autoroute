@@ -26,15 +26,16 @@ Add `route:opus` (or another model) to the prompt. If it happens often, add a ru
 
 ### A worker runs on a different model than requested
 
-AutoRoute shows a notice when this happens. Possible causes:
+AutoRoute shows a notice when a worker runs on a different model family, for example Sonnet instead of Haiku. Possible causes:
 
 - `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set, which puts every subagent on one model.
 - Your organization's `availableModels` list does not include the model.
-- Your session runs on another version of the same family. Subagents then use the session's version.
+
+If only the version differs, there is no notice. This happens when your session runs on another version of the same family. `/autoroute:status` shows the version that last ran.
 
 ### "AutoRoute: ... workers are already running"
 
-A limit was reached and Claude will continue when a worker finishes. If nothing is running, a worker probably ended without telling Claude Code. Its place is freed after 2 hours, or at once in a new session. You can also raise `maxParallel`.
+A limit was reached and Claude will continue when a worker finishes. If nothing is running, a worker probably ended without telling Claude Code. Its place is freed after 2 hours, or at once when you resume the session or start a new one. You can also raise `maxParallel`.
 
 ### An edit is refused because another worker has the file
 

@@ -1,6 +1,6 @@
 # AutoRoute
 
-AutoRoute sends each task in Claude Code to the model that fits it: Haiku for simple edits, Sonnet for standard programming, Opus for hard problems. A small local script estimates every prompt without calling a model, and Claude then delegates the work to a matching subagent. Harder tasks move up a model only when a worker reports that it needs to.
+AutoRoute helps Claude Code hand each coding task to a subagent on a suitable model: Haiku for simple edits, Sonnet for standard programming, Opus for hard problems. A small local script estimates every prompt without calling a model, and Claude decides whether to delegate. When a worker reports that a task is too hard, AutoRoute suggests a stronger model. Your main session keeps its own model.
 
 It needs Node.js 20 or later on PATH and works with your normal Claude Code sign-in, with no API key.
 
@@ -12,6 +12,6 @@ It needs Node.js 20 or later on PATH and works with your normal Claude Code sign
 | `/autoroute:stats [session\|all\|reset]` | Task counts, times, escalations |
 | `/autoroute:config` | All settings and routing rules |
 
-Add `route:haiku`, `route:sonnet`, `route:opus` or `route:off` to a prompt to choose for that prompt only.
+Add `route:haiku`, `route:sonnet`, `route:opus`, `route:fable` or `route:off` to a prompt to choose for that prompt only.
 
 AutoRoute stores its settings, run log and worker reports on your computer, in its Claude Code plugin data folder. It sends nothing anywhere.

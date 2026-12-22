@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readText, retry, sleep, writeAtomic } from './files.mjs';
 
-const PENDING_TTL = 60_000; // allowed by the hook, but never started
+const PENDING_TTL = 15_000; // allowed by the hook, but never started
 const ACTIVE_TTL = 2 * 3600_000; // started, but its stop was never seen
 const SESSION_TTL = 7 * 86_400_000;
 const LOCK_STALE = 5_000;
@@ -63,6 +63,10 @@ export class Session {
       ...this.list('active').filter((r) => now - r.ts < ACTIVE_TTL),
       ...this.list('pending').filter((r) => now - r.ts < PENDING_TTL),
     ];
+  }
+  /** Workers that really started, or are about to. Refused and failed launches do not count. */
+  started() {
+    return [...new Map([...this.running(), ...this.list('agents')].map((r) => [r.key, r])).values()];
   }
   isActive(agentId) {
     const rec = this.get('active', agentId);

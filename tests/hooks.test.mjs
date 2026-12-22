@@ -257,4 +257,87 @@ describe('hooks', { concurrency: 4 }, () => {
     prune(s.dir);
     assert.deepEqual(fs.readdirSync(path.join(s.dir, 'sessions')), ['new']);
   });
+
+  test('a failed or denied launch uses up nothing', async (t) => {
+    for (const event of ['PostToolUseFailure', 'PermissionDenied']) {
+      const s = sandbox(t);
+      await s.command('config', 'set maxAgentsPerPrompt 2');
+      await s.prompt('add a page');
+      await s.run('haiku-worker', '[autoroute task=a]\nx', 'a1', 'AUTOROUTE_STATUS: escalate - hard');
+      const call = await s.call('sonnet-worker', '[autoroute task=a from=a1]\nx');
+      await s.hook(event, { tool_name: 'Agent', tool_use_id: call.tool_use_id, tool_input: call.tool_input });
+      assert.equal((await s.call('sonnet-worker', '[autoroute task=a from=a1]\nx')).denied, undefined, event);
+    }
+  });
+
+  test('resuming a session frees slots of workers that died with it, compaction does not', async (t) => {
+    const s = sandbox(t);
+    await s.command('config', 'set maxParallel 1');
+    const call = await s.call('haiku-worker', 'one');
+    await s.start('a1', 'haiku-worker');
+    await s.launched(call, 'a1');
+    await s.hook('SessionStart', { source: 'compact' });
+    assert.match((await s.call('haiku-worker', 'two')).denied, /already running/);
+    await s.hook('SessionStart', { source: 'resume' });
+    assert.equal((await s.call('haiku-worker', 'two')).denied, undefined);
+  });
+
+  test('several reports in one message are all handled', async (t) => {
+    const s = sandbox(t);
+    for (const id of ['a1', 'a2']) {
+      const call = await s.call('haiku-worker', id);
+      await s.start(id, 'haiku-worker');
+      await s.launched(call, id);
+    }
+    const note = (id) => `<task-notification>\n<task-id>${id}</task-id>\n<status>failed</status>\n</task-notification>`;
+    const text = s.ctx(await s.prompt(`${note('a1')}\n${note('a2')}`));
+    assert.match(text, /agent a1[\s\S]*agent a2/);
+    assert.match(await s.command('status'), /Running now: +nothing/);
+  });
+
+  test('a resumed worker cannot be escalated until it reports again', async (t) => {
+    const s = sandbox(t);
+    await s.run('haiku-worker', '[autoroute task=a files=x.js]\nx', 'a1', 'AUTOROUTE_STATUS: partial - rest');
+    await new Promise((r) => setTimeout(r, 5));
+    await s.start('a1', 'haiku-worker');
+    assert.match((await s.call('sonnet-worker', '[autoroute task=b files=x.js from=a1]\ny')).denied, /still running/);
+  });
+
+  test('workers of one type starting out of order still get their reports', async (t) => {
+    const s = sandbox(t);
+    await s.run('haiku-worker', 'zero', 'a0', 'Finding: Z\nAUTOROUTE_STATUS: done');
+    await s.call('sonnet-worker', '[autoroute task=needs context=a0]\n1');
+    const other = await s.call('sonnet-worker', '[autoroute task=other]\n2');
+    await s.start('b2', 'sonnet-worker'); // belongs to the second launch
+    await s.launched(other, 'b2');
+    assert.match(s.ctx(await s.start('b1', 'sonnet-worker')), /Finding: Z/);
+  });
+
+  test('a declared file is reserved before its owner edits it', async (t) => {
+    const s = sandbox(t);
+    for (const [id, file] of [['a1', 'x.js'], ['a2', 'y.js']]) {
+      const call = await s.call('haiku-worker', `[autoroute task=${id} files=${file}]\n${id}`);
+      await s.start(id, 'haiku-worker');
+      await s.launched(call, id);
+    }
+    const edit = (agent_id) => s.hook('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(s.dir, 'x.js') }, agent_id, agent_type: 'autoroute:haiku-worker' });
+    assert.match((await edit('a2')).json.hookSpecificOutput.permissionDecisionReason, /belongs to agent a1/);
+    assert.equal((await edit('a1')).out, '');
+  });
+
+  test('a reviewer does not reserve the files it reads', async (t) => {
+    const s = sandbox(t);
+    await s.call('sonnet-reviewer', '[autoroute task=review files=src]\nreview');
+    assert.equal((await s.call('haiku-worker', '[autoroute task=edit files=src/a.js]\nedit')).denied, undefined);
+  });
+
+  test('a very long report keeps its status', async (t) => {
+    const s = sandbox(t);
+    const call = await s.call('haiku-worker', 'x');
+    await s.start('a1', 'haiku-worker');
+    await s.launched(call, 'a1');
+    await s.hook('PostToolUse', { tool_name: 'SubagentHandback', agent_id: 'a1', agent_type: 'autoroute:haiku-worker', tool_input: { message: `${'x'.repeat(20_000)}\nAUTOROUTE_STATUS: escalate - hard` } });
+    await s.stop('a1', 'haiku-worker', undefined);
+    assert.match(await s.command('stats'), /escalate 1/);
+  });
 });

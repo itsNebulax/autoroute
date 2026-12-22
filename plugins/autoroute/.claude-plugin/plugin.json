@@ -1,11 +1,21 @@
 {
   "name": "autoroute",
   "displayName": "AutoRoute",
-  "version": "1.0.0",
-  "description": "Delegates each task to the most suitable model: Haiku for simple edits, Sonnet for standard work, Opus for hard problems. Includes routing modes, escalation, conflict guards and honest statistics.",
-  "author": { "name": "AutoRoute contributors" },
+  "version": "1.0.1",
+  "description": "Suggests a suitable model for each coding task and helps Claude delegate it to a matching subagent: Haiku for simple edits, Sonnet for standard work, Opus for hard problems.",
+  "author": {
+    "name": "AutoRoute contributors"
+  },
   "homepage": "https://github.com/amir200132001-cmd/autoroute",
   "repository": "https://github.com/amir200132001-cmd/autoroute",
   "license": "MIT",
-  "keywords": ["model-routing", "subagents", "delegation", "haiku", "sonnet", "opus", "usage"]
+  "keywords": [
+    "model-routing",
+    "subagents",
+    "delegation",
+    "haiku",
+    "sonnet",
+    "opus",
+    "usage"
+  ]
 }

@@ -10,6 +10,8 @@ export function handle(input, dir) {
   switch (input.hook_event_name) {
     case 'SessionStart':
       if (input.source === 'startup') prune(dir);
+      // Workers do not outlive the process they ran in.
+      if (input.source === 'resume') for (const kind of ['active', 'pending', 'claims']) for (const r of session.list(kind)) session.drop(kind, r.key);
       if (input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });
       return null;
     case 'PostModelSwitch':
@@ -32,7 +34,8 @@ export function handle(input, dir) {
     case 'PostToolUse':
       return input.tool_name === 'SubagentHandback' ? router.onHandback(input, session) : router.onAgentResult(input, session, config());
     case 'PostToolUseFailure':
-      return router.onAgentResult(input, session, config());
+    case 'PermissionDenied':
+      return router.onLaunchFailed(input, session);
     case 'SubagentStart':
       return router.onWorkerStart(input, session);
     case 'SubagentStop':
