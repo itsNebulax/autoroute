@@ -20,6 +20,10 @@ This is normal. AutoRoute answers its commands in a hook, which uses no tokens, 
 - This is normal for most tasks. By default, a worker starts only for large jobs in an Opus session, for tasks that prove too hard for a cheaper session model, or when you ask for one. `/autoroute:config set delegate always` uses a worker for every task.
 - Claude makes the final decision. To insist, use `/autoroute:route <task>` or name the worker, for example "use autoroute:haiku-worker".
 
+### It suggests Opus too early or too late
+
+Run `/autoroute:config set stuckAfter <number>`. Higher is more patient, `0` turns it off. It only recognises common test, build and lint tools. If your check prints its result in an unusual way, a failure is noticed only when the command itself returns an error.
+
 ### The wrong model is chosen
 
 Add `route:opus` (or another model) to the prompt. If it happens often, add a rule such as `/autoroute:config add-rule heavy ledger`, or change the mode.

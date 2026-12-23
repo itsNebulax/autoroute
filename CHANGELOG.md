@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- AutoRoute notices when a Haiku or Sonnet session is stuck, and suggests handing the problem to the stronger model with everything that was tried. It uses what happens in the session, not keywords.
+- Saying that something is still broken suggests the stronger model at once.
+- New setting `stuckAfter`, and `stats` shows how often it happened.
+- macOS tests run on Intel machines, because GitHub had no Apple silicon machines available.
+
 ## 1.1.0
 
 - Ordinary tasks are done directly. In our measurements, 1.0.1 made small and medium tasks more expensive by using a worker for them.

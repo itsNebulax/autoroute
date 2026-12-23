@@ -95,7 +95,7 @@ function stats(words, dir, session) {
   if (!['all', 'session'].includes(scope)) return 'Use /autoroute:stats, /autoroute:stats session or /autoroute:stats reset';
   const events = readEvents(dir).filter((e) => scope === 'all' || e.session === session.id);
   const { all, blocked, failed } = summarize(events);
-  if (!all.length && !blocked.length && !failed) return `No worker runs recorded ${scope === 'all' ? 'yet' : 'in this session'}.`;
+  if (!all.length && !blocked.length && !failed && !events.some((e) => e.e === 'stuck')) return `No worker runs recorded ${scope === 'all' ? 'yet' : 'in this session'}.`;
 
   const out = [`AutoRoute stats, ${scope === 'all' ? 'all sessions' : 'this session'}`, '', `  ${'Model'.padEnd(26)}${'Tasks'.padStart(6)}${'Total time'.padStart(13)}${'Average'.padStart(11)}`];
   const groups = group(all);
@@ -112,6 +112,8 @@ function stats(words, dir, session) {
     `  Resumed runs: ${all.reduce((n, a) => n + Math.max(0, a.runs - 1), 0)}`,
     `  Blocked:      ${blocked.length ? pairs(count(blocked, 'guard')) : 'none'}`,
   );
+  const stuck = events.filter((e) => e.e === 'stuck').length;
+  if (stuck) out.push(`  Got stuck:    ${stuck} (checks kept failing, so a stronger model was suggested)`);
   if (failed) out.push(`  Failed to start: ${failed}`);
   out.push(
     `  Tokens:       ${tokens.length ? `${tokens.reduce((n, a) => n + a.tokens, 0).toLocaleString('en-US')} in the final requests of ${tokens.length} foreground task(s)` : 'not reported by Claude Code for background workers'}`,

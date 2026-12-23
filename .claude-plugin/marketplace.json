@@ -8,7 +8,7 @@
     {
       "name": "autoroute",
       "source": "./plugins/autoroute",
-      "description": "Run Claude Code on a cheaper model without getting stuck: ordinary work is done directly, tasks that prove too hard can move to an Opus worker, and large repetitive jobs in an Opus session go to Haiku.",
+      "description": "Run Claude Code on a cheaper model without getting stuck: it notices when Haiku or Sonnet keeps failing and has Claude hand the problem to an Opus worker. Large repetitive jobs in an Opus session go to Haiku.",
       "category": "productivity",
       "keywords": [
         "model-routing",

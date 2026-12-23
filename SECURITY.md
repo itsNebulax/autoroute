@@ -13,6 +13,7 @@ Claude Code plugins run on your computer with your permissions, so it is worth k
 - never approves a permission prompt; it can only refuse a call or add information
 - writes only to its own Claude Code data folder
 - removes terminal control codes and invisible characters from task names before showing them
+- reads the output of shell commands in Haiku and Sonnet sessions to notice failing checks, and stores only a count
 - limits how much of a prompt it reads, so a huge paste cannot freeze a session
 
 Automated tests check these points on every change.

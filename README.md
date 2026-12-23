@@ -1,6 +1,6 @@
 # AutoRoute
 
-AutoRoute is a Claude Code plugin for running your sessions on a cheaper model without getting stuck on hard problems. Haiku or Sonnet does the work. When a task proves too hard, AutoRoute has Claude hand it to an Opus worker. If your session runs on Opus instead, AutoRoute has large repetitive jobs handed to Haiku.
+AutoRoute is a Claude Code plugin for running your sessions on a cheaper model without getting stuck on hard problems. Haiku or Sonnet does the work. AutoRoute watches for signs that it is stuck, and then has Claude hand the problem to an Opus worker. If your session runs on Opus instead, AutoRoute has large repetitive jobs handed to Haiku.
 
 ```
 > add JSDoc, input validation and tests to every module in src/lib
@@ -9,7 +9,7 @@ AutoRoute → Haiku (haiku-worker): lib-hardening · repetitive work across 8 mo
 ```
 
 - **Workers only when they pay off.** Starting a worker has a cost, so ordinary tasks are done directly.
-- **Escalation.** Hard tasks can move to a stronger model, along with what was already tried.
+- **Notices when a cheaper model is stuck.** It looks at what happens: checks that keep failing after changes, or many script runs without progress. The stronger model gets what was already tried.
 - **Conflict guards.** Two workers cannot use the edit tools on the same file at once, and the number of workers is limited.
 - **You decide.** Add `route:opus` to a prompt to pick a worker's model, or `route:off` to skip routing.
 - **Light.** Prompts are judged by a script on your computer, without calling a model.
@@ -37,6 +37,18 @@ This is a small test, mostly one run per number, on easy to moderately hard task
 - **Haiku:** lowest cost. Suits clear, well-defined tasks. Check its work more closely.
 - **Sonnet:** a good default for everyday programming.
 - **Opus:** for sessions that are mostly hard problems.
+
+## When does it call a stronger model?
+
+In a session on Haiku or Sonnet, AutoRoute suggests the stronger model when:
+
+- the tests, build or lint still fail after 4 rounds of changes to the code
+- 10 script runs in a row lead to no change in the project and no passing check
+- you say that earlier attempts did not work, for example "it's still broken"
+
+It reads the output of the checks, so it also notices failures that a command such as `npm test | tail` hides. Changes to test files do not count as attempts. This runs in the background and adds no waiting. The suggestion comes once per request, and Claude decides.
+
+`/autoroute:config set stuckAfter 6` makes it more patient (6 rounds, or 14 script runs), and `0` turns it off.
 
 ## Install
 
@@ -107,6 +119,7 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxEscalations` | `2` | 0 to 3 per task |
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
 | `delegate` | `big` | `big`: workers only when they pay off. `always`: a worker for every task, which usually costs more |
+| `stuckAfter` | `4` | 0 to 20 failed rounds before a stronger model is suggested, `0` is off |
 | `announce` | `on` | `on`, `off`: show the chosen model and reason |
 
 On some plans, Fable is billed to usage credits instead of your included usage. AutoRoute uses it only if you select it.
@@ -158,6 +171,7 @@ Models are set by alias, so Claude Code picks the current version for your accou
 Everything stays on your computer, in Claude Code's data folder for the plugin (`~/.claude/plugins/data/`):
 
 - settings
+- how many checks failed in the current request; the output of commands is read to count failures, but not stored
 - a run log with task names, models, times and results, but no prompts; it stays until you run `/autoroute:stats reset confirm`, and old entries are dropped once it grows past several megabytes
 - session records with worker reports, which can quote your code, and the paths of files workers edited; these are removed after about 7 days, when a new session starts
 - the latest internal error, in `last-error.txt`

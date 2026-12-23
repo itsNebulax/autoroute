@@ -2,11 +2,14 @@ import { classify, parseOverride } from './classify.mjs';
 import { TIERS } from './config.mjs';
 import { normalizePath, overlaps, parseHeader, stripHeader } from './header.mjs';
 import { hash } from './state.mjs';
+import { checkFailed, isTestFile, runsCode } from './stuck.mjs';
 import { typedText } from './text.mjs';
 
 const RANK = { haiku: 1, sonnet: 2, opus: 3, fable: 4 };
 const WORKERS = { haiku: 'haiku-worker', sonnet: 'sonnet-worker', opus: 'opus-worker', fable: 'opus-worker' };
 const AGENT_MODEL = { 'haiku-worker': 'haiku', 'sonnet-worker': 'sonnet', 'sonnet-reviewer': 'sonnet', 'opus-worker': 'opus' };
+// The user says that it has been tried before.
+const FAILED_BEFORE = /\b(still (broken|failing|fails|wrong|crash\w*|hangs?|happen\w*|not (work|fix)\w*|doesn'?t (work|help))|(didn'?t|did not|doesn'?t|does not) (work|help|fix (it|this|that))\b.{0,40}\b(again|either|yet)|(already )?tried (everything|two|three|several|many|multiple|it twice))\b/i;
 // Tags Claude Code uses for its own messages. A user's "<Button> is broken" is not one.
 const SYSTEM_TAG = /^<(system|task|agent|local|command|bash|teammate|cross)-/;
 // Everything needed to start one worker, so the longer skill does not have to be read.
@@ -52,13 +55,13 @@ export function onPrompt(input, session, config) {
   if (SYSTEM_TAG.test(typed) || OWN_COMMAND.test(typed)) return null;
   const explicit = typed.match(/^\/autoroute:route\s+(\S[\s\S]*)/)?.[1];
 
-  session.put('meta', 'turn', { ts: Date.now() });
+  const override = parseOverride(typed.slice(0, 20_000)); // only typed text, so a pasted log cannot switch routing
+  session.put('meta', 'turn', { ts: Date.now(), off: override === 'off' });
+  session.drop('meta', 'rounds');
   session.drop('meta', 'estimate');
   if (input.permission_mode === 'plan') return null;
   if (!explicit && (!config.enabled || /^\/[\w:-]+(\s|$)/.test(typed))) return null;
 
-  // Only typed text counts, so a pasted log cannot switch routing.
-  const override = parseOverride(typed.slice(0, 20_000));
   if (override === 'off') return null;
   const chosen = override ?? (config.pin !== 'none' ? config.pin : null);
   const escalations = session.list('agents').filter((a) => a.from).length;
@@ -70,7 +73,7 @@ export function onPrompt(input, session, config) {
   session.put('meta', 'estimate', { ts: Date.now(), tier: c.tier, score: c.score, mode: c.mode, alias, why });
 
   if (!chosen && !explicit && config.delegate === 'big') {
-    const hint = worthwhile(c, alias, why, family(session.get('meta', 'main')?.model), config);
+    const hint = worthwhile(c, typed, why, family(session.get('meta', 'main')?.model), config);
     return hint && context('UserPromptSubmit', hint);
   }
 
@@ -92,14 +95,15 @@ export function onPrompt(input, session, config) {
  * this session's model.
  * `main` is null until Claude Code has reported the session model.
  */
-function worthwhile(c, alias, why, main, config) {
-  if (c.tier === 'heavy') {
-    if (main && RANK[main] >= RANK[alias]) return null;
-    return `AutoRoute: this looks hard (${why}). ${main ? '' : `If this session runs on a weaker model than ${title(alias)}: `}${
-      c.mode === 'performance'
-        ? `the user wants the hard part handed to ${workerFor(alias)} right away.`
-        : `it is tried here first, because that is often enough and costs far less. If two different fixes fail, or the cause stays unexplained, the user wants ${workerFor(alias)} to take over, told what was tried and seen.`
-    } ${FORMAT}`;
+function worthwhile(c, typed, why, main, config) {
+  const strong = config.models.heavy;
+  const failedBefore = FAILED_BEFORE.test(typed.slice(0, 20_000));
+  if (c.tier === 'heavy' || failedBefore) {
+    if (main && RANK[main] >= RANK[strong]) return null;
+    const when = main ? '' : `If this session runs on a weaker model than ${title(strong)}: `;
+    if (failedBefore) return `AutoRoute: earlier attempts at this did not work. ${when}the user wants it handed to ${workerFor(strong)} now, told what was tried. ${FORMAT}`;
+    if (c.mode === 'performance') return `AutoRoute: this looks hard (${why}). ${when}the user wants the hard part handed to ${workerFor(strong)} right away. ${FORMAT}`;
+    return `AutoRoute: this looks hard (${why}). ${when}it is tried here first, because that is often enough and costs far less. If two different fixes fail or the cause stays unexplained, ${workerFor(strong)} takes over; the autoroute:route skill has the format.`;
   }
   // From Sonnet the saving is too small to cover the worker's start-up.
   if (!c.big || (main && RANK[main] < RANK.opus)) return null;
@@ -325,9 +329,65 @@ function finish(session, id, forced, message, model) {
   session.log({ e: 'stop', agent: id, status: forced ?? status?.status ?? 'unreported', ms: active ? Date.now() - active.ts : undefined, model });
 }
 
+// ---------------------------------------------------------------- stuck sessions
+
+const watched = (input, session, config) => {
+  const model = family(input.model ?? session.get('meta', 'main')?.model);
+  return config.enabled && config.stuckAfter > 0 && model && RANK[model] < RANK[config.models.heavy] && !session.get('meta', 'turn')?.off;
+};
+
+/**
+ * Runs in the background after each shell command, so it adds no waiting. Two signs of
+ * being stuck: checks that keep failing after changes to the code, and many script runs
+ * in a row without a change to the project or a passing check.
+ */
+export function onCommand(input, session, config) {
+  if (input.agent_id || !watched(input, session, config)) return null;
+  const res = input.tool_response;
+  const output = typeof res === 'string' ? res : `${res?.stdout ?? ''}\n${res?.stderr ?? ''}`;
+  const errored = input.hook_event_name === 'PostToolUseFailure' && !input.is_interrupt;
+  const command = input.tool_input?.command;
+  const failed = checkFailed(command, output, errored);
+  if (failed === null && !runsCode(command)) return null;
+  const old = session.get('meta', 'rounds') ?? { failed: 0, runs: 0 };
+  const now = { ...old, ts: Date.now(), runs: old.runs + 1 };
+  if (failed === false) Object.assign(now, { failed: 0, runs: 0, edited: false });
+  if (failed && old.edited) Object.assign(now, { failed: old.failed + 1, edited: false });
+  const hint = stuckHint(now, session, config);
+  session.put('meta', 'rounds', now);
+  return hint && context(input.hook_event_name, hint);
+}
+
+/** The session is about to change a file: another attempt begins. */
+function beforeEdit(input, session, config) {
+  const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+  if (!file || isTestFile(file) || !watched(input, session, config)) return;
+  if (!overlaps(normalizePath(file, input.cwd), normalizePath('.', input.cwd))) return; // a scratch file
+  const old = session.get('meta', 'rounds') ?? { failed: 0 };
+  if (!old.edited || old.runs) session.put('meta', 'rounds', { ...old, ts: Date.now(), runs: 0, edited: true });
+}
+
+function stuckHint(now, session, config) {
+  const what =
+    now.failed >= config.stuckAfter
+      ? `the checks have now failed after ${now.failed} rounds of changes in a row`
+      : now.runs >= config.stuckAfter * 2 + 2
+        ? `${now.runs} script runs in a row have led to no change in the project and no passing check`
+        : null;
+  if (!what || now.told) return null;
+  now.told = true;
+  session.log({ e: 'stuck' });
+  return `AutoRoute: ${what}. At this point the user wants a stronger model instead of another attempt here: ${workerFor(config.models.heavy)}. Its prompt also says what was tried, what each attempt showed, and which files were changed. ${FORMAT}`;
+}
+
 // ---------------------------------------------------------------- file conflicts
 
-export function onEdit(input, session) {
+export function onEdit(input, session, config) {
+  if (!input.agent_id) beforeEdit(input, session, config);
+  return guardEdit(input, session);
+}
+
+function guardEdit(input, session) {
   const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
   if (!file) return null;
   if (!input.agent_id && input.model && session.get('meta', 'main')?.model !== input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });

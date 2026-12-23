@@ -351,7 +351,7 @@ describe('hooks', { concurrency: 4 }, () => {
     for (const p of small) assert.equal((await s.prompt(p)).out, '', p);
     // Session model unknown: the hint says when it applies.
     assert.match(s.ctx(await s.prompt(big)), /large job\. If this session runs on Opus or Fable.*single autoroute:haiku-worker/);
-    assert.match(s.ctx(await s.prompt(hard)), /weaker model than Opus: it is tried here first.*autoroute:opus-worker to take over/);
+    assert.match(s.ctx(await s.prompt(hard)), /weaker model than Opus: it is tried here first.*autoroute:opus-worker takes over/);
 
     const on = (model) => s.hook('PostModelSwitch', { to_model: model });
     await on('claude-opus-5-5');
@@ -387,5 +387,83 @@ describe('hooks', { concurrency: 4 }, () => {
     await s.run('haiku-worker', 'x', 'a1', 'AUTOROUTE_STATUS: done');
     await s.stop('a1', 'haiku-worker', undefined);
     assert.match(await s.command('stats'), /Results: +done 1\n/);
+  });
+
+  const model = 'claude-haiku-5-5';
+  const session = (s, m = model) => ({
+    edit: (file_path = 'a.js') => s.hook('PreToolUse', { tool_name: 'Edit', model: m, tool_input: { file_path } }),
+    // Piped output: the command itself succeeds although tests failed.
+    check: async (stdout, command = 'npm test 2>&1 | tail -20') => s.ctx(await s.hook('PostToolUse', { tool_name: 'Bash', model: m, tool_input: { command }, tool_response: { stdout, stderr: '' } })),
+  });
+
+  test('a model that keeps failing its checks is told to hand over, once', async (t) => {
+    const s = sandbox(t);
+    const { edit, check } = session(s);
+    await s.prompt('add a login page');
+    for (let i = 1; i <= 6; i++) {
+      await edit();
+      const hint = await check('ℹ pass 3\nℹ fail 2');
+      if (i === 4) assert.match(hint, /failed after 4 rounds.*autoroute:opus-worker/);
+      else assert.equal(hint, '', `round ${i}`);
+      assert.equal(await check('ℹ pass 3\nℹ fail 2'), '', 'running it again is not another round');
+    }
+    assert.match(await s.command('stats'), /Got stuck: +1/);
+    await s.prompt('now add a logout page');
+    await edit();
+    assert.equal(await check('ℹ fail 2'), '', 'a new request starts from zero');
+  });
+
+  test('changes to tests and scratch files are not attempts at the fix', async (t) => {
+    const s = sandbox(t);
+    const { edit, check } = session(s);
+    for (let i = 0; i < 8; i++) {
+      await edit(i % 2 ? 'test/a.test.js' : path.join(s.dir, '..', 'scratch.js'));
+      assert.equal(await check('1 failed'), '');
+    }
+  });
+
+  test('a long search without progress counts as stuck', async (t) => {
+    const s = sandbox(t);
+    const { edit, check } = session(s);
+    for (let i = 0; i < 30; i++) assert.equal(await check('x', 'git log && grep -rn foo src'), '', 'reading is not a search');
+    for (let i = 0; i < 9; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
+    await edit();
+    for (let i = 0; i < 9; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
+    assert.match(await check('nothing', 'node search.mjs'), /10 script runs in a row/);
+  });
+
+  test('a passing check resets the count, and strong sessions are left alone', async (t) => {
+    const s = sandbox(t);
+    const { edit, check } = session(s);
+    for (const out of ['1 failed, 4 passed', '1 failed', '1 failed', '5 passed', '1 failed', '1 failed', '1 failed']) {
+      await edit();
+      assert.equal(await check(out), '');
+    }
+    const strong = session(sandbox(t), 'claude-opus-5-5');
+    for (let i = 0; i < 12; i++) {
+      await strong.edit();
+      assert.equal(await strong.check('1 failed'), '');
+    }
+  });
+
+  test('stuck detection respects route:off, disable and its setting', async (t) => {
+    for (const setup of [(s) => s.prompt('route:off add a page'), (s) => s.command('disable'), (s) => s.command('config', 'set stuckAfter 0')]) {
+      const s = sandbox(t);
+      await setup(s);
+      const { edit, check } = session(s);
+      for (let i = 0; i < 6; i++) {
+        await edit();
+        assert.equal(await check('1 failed'), '');
+      }
+    }
+  });
+
+  test('a user who says it still fails gets the stronger model at once', async (t) => {
+    const s = sandbox(t);
+    await s.hook('PostModelSwitch', { to_model: model });
+    for (const p of ['the login test is still failing, fix it', 'I already tried two fixes for this bug', "that didn't fix it, the button is broken again"]) {
+      assert.match(s.ctx(await s.prompt(p)), /earlier attempts.*opus-worker now/, p);
+    }
+    assert.equal((await s.prompt('add a page that still works without javascript')).out, '');
   });
 });

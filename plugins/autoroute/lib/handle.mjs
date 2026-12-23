@@ -3,6 +3,8 @@ import { loadConfig } from './config.mjs';
 import * as router from './router.mjs';
 import { Session, prune } from './state.mjs';
 
+const SHELL = /^(Bash|PowerShell)$/;
+
 /** Takes one hook event and returns the JSON to print, or null for no output. */
 export function handle(input, dir) {
   const session = new Session(dir, input.session_id);
@@ -30,10 +32,13 @@ export function handle(input, dir) {
       return text && { decision: 'block', reason: text, hookSpecificOutput: { hookEventName: 'UserPromptExpansion', suppressOriginalPrompt: true } };
     }
     case 'PreToolUse':
-      return input.tool_name === 'Agent' ? router.onAgentCall(input, session, config()) : router.onEdit(input, session);
+      return input.tool_name === 'Agent' ? router.onAgentCall(input, session, config()) : router.onEdit(input, session, config());
     case 'PostToolUse':
+      if (SHELL.test(input.tool_name)) return router.onCommand(input, session, config());
       return input.tool_name === 'SubagentHandback' ? router.onHandback(input, session) : router.onAgentResult(input, session, config());
     case 'PostToolUseFailure':
+      if (SHELL.test(input.tool_name)) return router.onCommand(input, session, config());
+      return router.onLaunchFailed(input, session);
     case 'PermissionDenied':
       return router.onLaunchFailed(input, session);
     case 'SubagentStart':

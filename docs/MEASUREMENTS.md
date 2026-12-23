@@ -14,6 +14,17 @@ Measured on 22 December 2026 with Claude Code 2.1.345 on Windows, using `claude 
 | Tools | A command line version of 8 functions, with tests | Same |
 | Hard | Find and fix the race conditions in a connection pool | 4 hidden tests |
 
+## Version 1.2.0: getting unstuck
+
+Task: rebuild a lost formula from 70 examples, in a Haiku session. One run.
+
+- Haiku ran 10 scripts without progress. AutoRoute noticed, and Haiku handed the problem to an Opus worker with a list of what it had ruled out.
+- The Opus worker solved it in 70 seconds. All 71 tests passed. The run cost $0.40: $0.04 for Haiku and $0.36 for Opus.
+- In an earlier run on a harder version of the puzzle, without this detection, Haiku tried 15 scripts and had not solved it when we stopped it after 10 minutes.
+- We also replayed the detection on 14 recorded Haiku and Sonnet sessions, 13 of them ordinary runs and one cut short. It would not have fired in any of them. One of these sessions was used to tune the rule.
+
+We did not measure Opus alone on this task, so this shows that the hand-over works, not that it is the cheapest way.
+
 ## Version 1.1.0
 
 | Task | Opus alone (runs) | Opus + AutoRoute | Sonnet + AutoRoute | Sonnet alone | Haiku + AutoRoute | Haiku alone |
@@ -30,7 +41,7 @@ All checks passed. On the hard task, Opus took 140 seconds, Sonnet 86 and Haiku 
 
 - Only the Opus sessions started a worker, on Large and Tools. The Sonnet and Haiku sessions did everything themselves, so their savings come from the model and not from the plugin. Differences between the runs with and without the plugin are within what repeated runs vary by.
 - Cheaper does not mean fewer tokens. Haiku used about as many as Opus or more, at a much lower price each.
-- No task made a session call Opus for help. In a separate check, a Haiku session was told that two fixes had already failed, and it did start an Opus worker. We stopped that run before it finished, so how much this helps on really hard problems has not been measured.
+- No task made a session call Opus for help. In a separate check, a Haiku session was told that two fixes had already failed, and it did start an Opus worker. We stopped that run before it finished.
 
 ## Version 1.0.1
 
