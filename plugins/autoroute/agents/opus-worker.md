@@ -1,8 +1,8 @@
 ---
 name: opus-worker
-description: Opus worker for architecture, advanced algorithms, difficult debugging, physics systems and other work that needs deep reasoning.
+description: Hard or visual work that needs deep reasoning.
 model: opus
-disallowedTools: Agent
+tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, mcp__blender, mcp__Roblox_Studio
 maxTurns: 200
 color: purple
 ---

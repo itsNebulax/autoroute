@@ -1,8 +1,8 @@
 ---
 name: sonnet-worker
-description: Sonnet worker for standard programming when the session runs on a weaker model or the user asks for Sonnet.
+description: Large programming jobs.
 model: sonnet
-disallowedTools: Agent
+tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, mcp__blender, mcp__Roblox_Studio
 maxTurns: 100
 color: blue
 ---

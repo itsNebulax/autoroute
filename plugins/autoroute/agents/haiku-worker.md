@@ -1,6 +1,6 @@
 ---
 name: haiku-worker
-description: Haiku worker for large repetitive jobs that are clearly specified, and simple edits. Not for design or unclear bugs.
+description: Large, clearly specified repetitive jobs.
 model: haiku
 tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell
 maxTurns: 60

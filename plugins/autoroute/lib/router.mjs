@@ -1,4 +1,5 @@
-import { classify, parseOverride } from './classify.mjs';
+import { FAILED_BEFORE, tierHint, workerFor } from './tier.mjs';
+import { classify, kindOf, parseOverride } from './classify.mjs';
 import { failingLines, fingerprint, isSpecific, noteFailure, tripped } from './circuit.mjs';
 import { TIERS } from './config.mjs';
 import { compactText, compressHandoff } from './compress.mjs';
@@ -13,8 +14,6 @@ const RANK = { haiku: 1, sonnet: 2, opus: 3, fable: 4 };
 const ADVISOR = 'opus-advisor';
 const WORKERS = { haiku: 'haiku-worker', sonnet: 'sonnet-worker', opus: 'opus-worker', fable: 'opus-worker' };
 const AGENT_MODEL = { 'haiku-worker': 'haiku', 'sonnet-worker': 'sonnet', 'sonnet-reviewer': 'sonnet', 'opus-worker': 'opus', [ADVISOR]: 'opus' };
-// The user says that it has been tried before.
-const FAILED_BEFORE = /\b(still (broken|failing|fails|wrong|crash\w*|hangs?|happen\w*|not (work|fix)\w*|doesn'?t (work|help))|(didn'?t|did not|doesn'?t|does not) (work|help|fix (it|this|that))\b.{0,40}\b(again|either|yet)|(already )?tried (everything|two|three|several|many|multiple|it twice))\b/i;
 // Tags Claude Code uses for its own messages. A user's "<Button> is broken" is not one.
 const SYSTEM_TAG = /^<(system|task|agent|local|command|bash|teammate|cross)-/;
 // Everything needed to start one worker, so the longer skill does not have to be read.
@@ -26,11 +25,10 @@ const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook outpu
 const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config|tools)\b/; // answered by handle.mjs
 const title = (s) => s[0].toUpperCase() + s.slice(1);
 
+export { workerFor };
 export const isWorker = (type) => typeof type === 'string' && type.startsWith('autoroute:');
 export const family = (id) => Object.keys(RANK).find((m) => String(id ?? '').toLowerCase().includes(m)) ?? null;
 
-/** How Claude names the worker for a model alias. Only Fable needs a model parameter. */
-export const workerFor = (alias) => `autoroute:${WORKERS[alias]}${alias === 'fable' ? ' with model "fable"' : ''}`;
 
 export function parseStatus(text) {
   const all = [...String(text ?? '').slice(-20_000).matchAll(/AUTOROUTE_STATUS:[*`\s]*(done|partial|escalate)\b[ \t*`]*[-–—:]*[ \t]*([^\n<]*)/gi)];
@@ -75,7 +73,8 @@ export function onPrompt(input, session, config) {
   if (override === 'off') return null;
   const chosen = override ?? (config.pin !== 'none' ? config.pin : null);
   const escalations = session.list('agents').filter((a) => a.from).length;
-  const c = classify(explicit ?? typed, config, { escalations, force: Boolean(explicit || override), size: prompt.length });
+  const kind = config.delegate === 'tier' && !chosen && !explicit ? kindOf(typed) : null;
+  const c = classify(explicit ?? typed, config, { escalations, force: Boolean(explicit || override || kind), size: prompt.length });
   const oss = matchOss(explicit ?? typed, config);
   if (c.kind === 'chat' && !oss) return null;
   if (c.kind === 'chat' && oss) {
@@ -93,7 +92,14 @@ export function onPrompt(input, session, config) {
 
   const extras = [ossHint(oss, config)].filter(Boolean);
 
-  if (!chosen && !explicit && config.delegate === 'big') {
+  // "Still broken" goes the same way in both modes: a diagnosis first.
+  const sorting = config.delegate === 'tier' && !FAILED_BEFORE.test(typed.slice(0, 20_000));
+  if (!chosen && !explicit && sorting) {
+    const text = [tierHint(c, kind, config.models, main), ...extras].filter(Boolean).join('\n');
+    return text ? context('UserPromptSubmit', compactText(text, 1800)) : null;
+  }
+
+  if (!chosen && !explicit && config.delegate !== 'always') {
     const hint = worthwhile(c, typed, why, main, config, tried?.consulted);
     const text = [hint, ...extras].filter(Boolean).join('\n');
     if (text) return context('UserPromptSubmit', compactText(text, 1800));

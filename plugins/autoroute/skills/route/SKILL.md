@@ -1,6 +1,6 @@
 ---
 name: route
-description: How to split work between several AutoRoute workers. Use for that, or when the user asks to route work to a model.
+description: Splitting work between AutoRoute workers.
 argument-hint: "[task]"
 ---
 

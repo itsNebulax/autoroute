@@ -8,6 +8,10 @@
 - A circuit breaker triggers after 2 identical named failures. A search counts as stuck after 9 script runs.
 - An ordinary task on Sonnet or Opus shows you, once, a tip to try /model haiku.
 - Optional hints for open-source tools (`/autoroute:tools`), shorter reports between workers, and estimated savings per launched worker in `stats`.
+- An AutoRoute bar above the message box shows where each message goes, with buttons to pick a model.
+- `delegate tier`: only 3D, animation, hard problems and large jobs are handed over.
+- Sorting runs inside the app (milliseconds instead of about 0.2 s). Needs a Claude Code that runs plugin modules.
+- The Sonnet and Opus workers load only file, shell, Blender and Roblox Studio tools, halving what they start with.
 - Fix: a prompt containing "author" no longer counts as a security risk.
 
 ## 1.2.0

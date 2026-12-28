@@ -1,6 +1,6 @@
 ---
 name: sonnet-reviewer
-description: Sonnet code reviewer that reads but does not edit.
+description: Read-only code review.
 model: sonnet
 tools: Read, Grep, Glob, Bash
 maxTurns: 60

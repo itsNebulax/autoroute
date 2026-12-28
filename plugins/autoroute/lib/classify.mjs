@@ -66,6 +66,34 @@ const LIMITS = {
   performance: { light: 10, heavy: 32 },
 };
 
+// delegate "tier": 3D and animation go to the heavy model, when the message asks for work.
+const VISUAL = /\b(3d|render(s|ed|ing)?|animat\w*|shaders?|vfx|blender|rig(ged|ging)?)\b/;
+const DOING = /\b(make|create|build|generate|add|animate|render|model|rig|fix|change|improve|redo|replace|remake)\b/;
+const ASKS = /^\s*(what|why|how|who|which|when|where|is|are|does|do you|explain|tell me)\b/i;
+
+export function kindOf(prompt) {
+  const text = withoutCode(typedText(prompt)).slice(0, SCAN_LIMIT).toLowerCase();
+  return !ASKS.test(text) && VISUAL.test(text) && DOING.test(text) ? { name: '3D or animation' } : null;
+}
+
+/**
+ * A worker starts from nothing and reads the project again, so ordinary work is cheapest
+ * done here. Only hard, visual or large jobs are handed over; being stuck is caught later.
+ */
+export function tierByKind(c, kind) {
+  if (c.tier === 'heavy' || kind) return 'heavy';
+  return c.big || c.items >= 3 ? 'standard' : 'light';
+}
+
+/** Which tier a prompt goes to when sorting by kind, or null for chat. */
+export function sortFor(prompt, config) {
+  const kind = kindOf(prompt);
+  const c = classify(prompt, config, { force: Boolean(kind) });
+  if (c.kind === 'chat') return null;
+  const tier = tierByKind(c, kind);
+  return { tier, why: kind?.name ?? (tier === 'standard' ? 'a large job' : `a ${tier === 'light' ? 'small' : 'hard'} task`) };
+}
+
 /** `route:opus` picks a model for one prompt; `route:off` skips routing for it. */
 export function parseOverride(prompt) {
   return prompt.match(/(?:^|\s)route:(haiku|sonnet|opus|fable|off)\b/i)?.[1].toLowerCase() ?? null;

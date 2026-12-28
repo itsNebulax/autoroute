@@ -1,6 +1,6 @@
 ---
 name: opus-advisor
-description: Read-only Opus advisor for a session that is stuck. Finds the cause and says what to change; it does not edit.
+description: Read-only diagnosis for a stuck session.
 model: opus
 tools: Read, Grep, Glob
 maxTurns: 8

@@ -29,20 +29,6 @@
         ]
       }
     ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "UserPromptExpansion": [
       {
         "matcher": "^autoroute:(enable|disable|status|mode|stats|config|tools)$",

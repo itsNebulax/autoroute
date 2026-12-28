@@ -10,8 +10,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const [old, runs = '1', arms = 'haiku,haiku+old,haiku+new,opus', tasks = Object.keys(TASKS).join()] = process.argv.slice(2);
 const PLUGIN = { 'haiku+old': old && path.resolve(old), 'haiku+new': path.join(here, '..', 'plugins', 'autoroute') };
 const CAP = Number(process.env.BENCH_CAP ?? 10);
-const PER_RUN = 0.8;
-const work = process.env.BENCH_DIR ?? path.join(os.tmpdir(), 'autoroute-bench');
+const PER_RUN = Number(process.env.BENCH_PER_RUN ?? 0.8);
+const TIMEOUT = Number(process.env.BENCH_TIMEOUT ?? 600_000);
+const work = process.env.BENCH_DIR ?? path.join(os.homedir(), '.autoroute-bench');
 const results = path.join(work, 'results.jsonl');
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CLAUDE(CODE|_CODE|_PLUGIN|_EFFORT)/.test(k)));
 const spent = () => (fs.existsSync(results) ? fs.readFileSync(results, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + JSON.parse(l).cost, 0) : 0);
@@ -20,7 +21,7 @@ const exec = (cmd, args, cwd, input) =>
   new Promise((done) => {
     const child = spawn(cmd, args, { cwd, env, detached: process.platform !== 'win32' });
     // A cut-off run must not leave the model's own search scripts running.
-    const timer = setTimeout(() => (process.platform === 'win32' ? spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)]) : process.kill(-child.pid, 'SIGKILL')), 600_000);
+    const timer = setTimeout(() => (process.platform === 'win32' ? spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)]) : process.kill(-child.pid, 'SIGKILL')), TIMEOUT);
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -51,7 +52,7 @@ async function one(task, arm, n) {
   console.log(JSON.stringify({ ...row, dir: undefined }));
 }
 
-fs.mkdirSync(work, { recursive: true });
+fs.mkdirSync(work, { recursive: true, mode: 0o700 });
 const queue = [];
 for (let n = 0; n < Number(runs); n++) for (const task of tasks.split(',')) for (const arm of arms.split(',')) queue.push([task, arm, n]);
 let active = 0;

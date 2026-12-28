@@ -9,6 +9,8 @@
   "homepage": "https://github.com/itsNebulax/autoroute",
   "repository": "https://github.com/itsNebulax/autoroute",
   "license": "MIT",
+  "hooks": ["./hooks/band.json"],
+  "types": "./types/index.d.ts",
   "keywords": [
     "model-routing",
     "subagents",

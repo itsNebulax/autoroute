@@ -119,7 +119,7 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxParallel` | `4` | 1 to 16 workers at once |
 | `maxEscalations` | `2` | 0 to 3 per task |
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
-| `delegate` | `big` | `big`: workers only when they pay off. `always`: a worker for every task, which usually costs more |
+| `delegate` | `big` | `big`: workers only when they pay off. `tier`: only 3D, animation and hard problems go to Opus, and large multi-part jobs to Sonnet; everything else stays, because a worker costs more than doing it. `always`: a worker for every task, which usually costs more |
 | `stuckAfter` | `4` | 0 to 20 failed rounds before a stronger model is suggested, `0` is off |
 | `circuitAfter` | `2` | 0 to 10 identical named failures before the advisor is suggested, `0` is off |
 | `compress` | `on` | `on`, `off`: shorten long reports passed between workers |

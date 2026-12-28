@@ -37,7 +37,7 @@ export const SETTINGS = {
   enabled: { parse: bool, hint: 'on | off' },
   mode: { parse: oneOf(MODES), hint: MODES.join(' | ') },
   pin: { parse: oneOf(['none', ...MODELS]), hint: ['none', ...MODELS].join(' | ') },
-  delegate: { parse: oneOf(['big', 'always']), hint: 'big | always' },
+  delegate: { parse: oneOf(['big', 'always', 'tier']), hint: 'big | always | tier' },
   stuckAfter: { parse: int(0, 20), hint: '0-20, 0 is off' },
   circuitAfter: { parse: int(0, 10), hint: '0-10 identical failures, 0 is off' },
   compress: { parse: bool, hint: 'on | off' },
