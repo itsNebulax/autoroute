@@ -14,6 +14,21 @@ Measured on 22 December 2026 with Claude Code 2.1.345 on Windows, using `claude 
 | Tools | A command line version of 8 functions, with tests | Same |
 | Hard | Find and fix the race conditions in a connection pool | 4 hidden tests |
 
+## Version 2.0.0
+
+Measured on 28 December 2026 with `node bench/run.mjs`, Claude Code 2.1.345, other plugins off. Too few runs to be more than a hint. Runs are cut off after 10 minutes; a cut-off run reports no cost.
+
+| Task | Haiku alone | Haiku + 1.2.0 | Haiku + 2.0.0 | Opus alone |
+| --- | --- | --- | --- | --- |
+| Ordinary (rename, typo) | pass, $0.004 | pass, $0.003 | pass, $0.003 | pass, $0.078 |
+| Formula "parity" | pass, $0.037 | pass, $0.17 | pass, $0.02 (2 runs) | pass, $0.19 |
+| Formula "mixed" | fail, cut off | 1 of 2 pass, both cut off | 2 of 3 pass: $0.20, $0.09, one cut off | pass, $0.28 |
+| Formula "hard" | fail, cut off | fail, cut off | 0 of 4 (one full rescue: $0.62) | fail, cut off |
+
+- On "mixed", the two passing 2.0.0 runs used only the advisor. They took 6 to 7 minutes; Opus alone took 1.5.
+- No arm solved "hard". 2.0.0 can spend money there and still fail.
+- The "ordinary" runs, two "parity" runs and the cut-off "mixed" run of 2.0.0 used code from before the search-detection fixes.
+
 ## Version 1.2.0: getting unstuck
 
 Task: rebuild a lost formula from 70 examples, in a Haiku session. One run.

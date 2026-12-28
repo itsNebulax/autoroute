@@ -45,7 +45,7 @@
     ],
     "UserPromptExpansion": [
       {
-        "matcher": "^autoroute:(enable|disable|status|mode|stats|config)$",
+        "matcher": "^autoroute:(enable|disable|status|mode|stats|config|tools)$",
         "hooks": [
           {
             "type": "command",

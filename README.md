@@ -1,6 +1,6 @@
 # AutoRoute
 
-AutoRoute is a Claude Code plugin for running your sessions on a cheaper model without getting stuck on hard problems. Haiku or Sonnet does the work. AutoRoute watches for signs that it is stuck, and then has Claude hand the problem to an Opus worker. If your session runs on Opus instead, AutoRoute has large repetitive jobs handed to Haiku.
+AutoRoute is a Claude Code plugin for running your sessions on a cheaper model without getting stuck on hard problems. Haiku or Sonnet does the work. AutoRoute watches for signs that it is stuck, and then has Claude ask a read-only Opus advisor for a diagnosis. The full Opus worker starts only if that is not enough. If your session runs on Opus instead, AutoRoute has large repetitive jobs handed to Haiku.
 
 ```
 > add JSDoc, input validation and tests to every module in src/lib
@@ -43,12 +43,12 @@ This is a small test, mostly one run per number, on easy to moderately hard task
 In a session on Haiku or Sonnet, AutoRoute suggests the stronger model when:
 
 - the tests, build or lint still fail after 4 rounds of changes to the code
-- 10 script runs in a row lead to no change in the project and no passing check
+- 9 script runs in a row lead to no change in the project and no passing check
 - you say that earlier attempts did not work, for example "it's still broken"
 
 It reads the output of the checks, so it also notices failures that a command such as `npm test | tail` hides. Changes to test files do not count as attempts. This runs in the background and adds no waiting. The suggestion comes once per request, and Claude decides.
 
-`/autoroute:config set stuckAfter 6` makes it more patient (6 rounds, or 14 script runs), and `0` turns it off.
+`/autoroute:config set stuckAfter 6` makes it more patient (6 rounds, or 13 script runs), and `0` turns it off.
 
 ## Install
 
@@ -77,8 +77,9 @@ claude --plugin-dir ./plugins/autoroute
 | `/autoroute:disable` | Turn routing off |
 | `/autoroute:status` | Mode, model versions, last estimate, running workers |
 | `/autoroute:mode [name]` | Show or set the mode |
-| `/autoroute:stats [session\|all\|reset]` | Task counts, times, results, escalations, blocked launches |
+| `/autoroute:stats [session\|all\|reset]` | Task counts, times, results, escalations, blocked launches, estimated savings per launched worker |
 | `/autoroute:config` | Show or change settings and rules |
+| `/autoroute:tools [enable\|disable] [profile]` | Show or enable open-source tool hints, see [OSS.md](OSS.md) |
 | `/autoroute:route [task]` | Route a task explicitly |
 
 Apart from `route`, the commands are answered by a local script and use no tokens. Claude Code shows their output under a line that says the operation was blocked by a hook. That is expected: the hook answers before the command reaches the model.
@@ -120,6 +121,9 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
 | `delegate` | `big` | `big`: workers only when they pay off. `always`: a worker for every task, which usually costs more |
 | `stuckAfter` | `4` | 0 to 20 failed rounds before a stronger model is suggested, `0` is off |
+| `circuitAfter` | `2` | 0 to 10 identical named failures before the advisor is suggested, `0` is off |
+| `compress` | `on` | `on`, `off`: shorten long reports passed between workers |
+| `oss.enabled` | `off` | `on`, `off`: allow open-source tool hints |
 | `announce` | `on` | `on`, `off`: show the chosen model and reason |
 
 On some plans, Fable is billed to usage credits instead of your included usage. AutoRoute uses it only if you select it.
@@ -143,6 +147,7 @@ Rules suggest a fixed tier (`light`, `standard` or `heavy`) for prompts that con
 | `haiku-worker` | `haiku` | Large repetitive jobs that are clearly specified, simple edits. Has only file, search and shell tools |
 | `sonnet-worker` | `sonnet` | Standard programming, when you ask for it or a Haiku worker escalates |
 | `sonnet-reviewer` | `sonnet` | Code review; has no file editing tools |
+| `opus-advisor` | `opus` | Diagnosis for a stuck session, with the recorded attempts. Reads only, at most 8 turns |
 | `opus-worker` | `opus` | Architecture, algorithms, hard debugging, physics, multi-system work |
 
 Models are set by alias, so Claude Code picks the current version for your account and provider. `/autoroute:status` shows the version that actually ran.
@@ -171,7 +176,7 @@ Models are set by alias, so Claude Code picks the current version for your accou
 Everything stays on your computer, in Claude Code's data folder for the plugin (`~/.claude/plugins/data/`):
 
 - settings
-- how many checks failed in the current request; the output of commands is read to count failures, but not stored
+- how many checks failed in the current request, and a log of up to 6 failed attempts: the files changed, the command and the last failing lines of its output (each cut at 200 characters)
 - a run log with task names, models, times and results, but no prompts; it stays until you run `/autoroute:stats reset confirm`, and old entries are dropped once it grows past several megabytes
 - session records with worker reports, which can quote your code, and the paths of files workers edited; these are removed after about 7 days, when a new session starts
 - the latest internal error, in `last-error.txt`

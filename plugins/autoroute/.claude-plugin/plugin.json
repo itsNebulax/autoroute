@@ -1,8 +1,8 @@
 {
   "name": "autoroute",
   "displayName": "AutoRoute",
-  "version": "1.2.0",
-  "description": "Run Claude Code on a cheaper model without getting stuck: it notices when Haiku or Sonnet keeps failing and has Claude hand the problem to an Opus worker. Large repetitive jobs in an Opus session go to Haiku.",
+  "version": "2.0.0",
+  "description": "Run Claude Code on a cheaper model without getting stuck: a stuck session asks a read-only Opus advisor first, and an Opus worker takes over only if that fails.",
   "author": {
     "name": "Nebulax"
   },

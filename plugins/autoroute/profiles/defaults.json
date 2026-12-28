@@ -1,0 +1,18 @@
+{
+  "enabled": false,
+  "profiles": {
+    "crawl4ai": { "group": "scrape", "default": true, "endpoint": null },
+    "scrapling": { "group": "scrape", "default": false, "endpoint": null },
+    "searxng": { "group": "search", "default": true, "endpoint": "http://127.0.0.1:8080" },
+    "playwright": { "group": "browser", "default": true, "endpoint": null },
+    "browseruse": { "group": "browser", "default": false, "endpoint": null },
+    "steel": { "group": "browser", "default": false, "endpoint": "http://127.0.0.1:3000" },
+    "activepieces": { "group": "workflow", "default": false, "endpoint": "http://127.0.0.1:8081" },
+    "windmill": { "group": "workflow", "default": false, "endpoint": null },
+    "kokoro": { "group": "tts", "default": true, "endpoint": null },
+    "qwen3tts": { "group": "tts", "default": false, "endpoint": null },
+    "chatterbox": { "group": "tts", "default": false, "endpoint": null },
+    "e2b": { "group": "sandbox", "default": true, "endpoint": null },
+    "daytona": { "group": "sandbox", "default": false, "endpoint": null }
+  }
+}

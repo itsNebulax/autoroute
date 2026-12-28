@@ -12,9 +12,10 @@ The AutoRoute estimate that comes with a request is based on keywords and size. 
 
 | Worker | Use it for |
 | --- | --- |
-| `autoroute:haiku-worker` | File operations, renames, formatting, basic docs, small obvious fixes |
+| `autoroute:haiku-worker` | File operations, renames, formatting, basic docs, small obvious fixes, grep/glob, git status and diffs, log reads, doc lookups |
 | `autoroute:sonnet-worker` | Features, UI, refactoring, tests, moderate debugging |
 | `autoroute:sonnet-reviewer` | Code review, or checking a risky change. It does not edit |
+| `autoroute:opus-advisor` | A diagnosis when this session is stuck. It does not edit, and you apply its answer |
 | `autoroute:opus-worker` | Architecture, advanced algorithms, difficult debugging, physics and animation systems, multi-system work |
 
 Use the worker the estimate names when it fits, because the user can map tiers to other models. Pass the Agent tool's `model` parameter only when the estimate or the user names one.
@@ -34,6 +35,8 @@ A large job only saves something when it goes to a much cheaper model, which in 
 Do everything else directly, including short lists of small tasks. The exception is `delegate` set to `always`: the estimate then names a worker for ordinary tasks too, and that is the user's choice.
 
 Do not explore the codebase first to prepare a delegation. Look up only what you need to split the work and name the files. The worker reads the rest.
+
+When AutoRoute names an open-source tool, use that tool for the extraction and read only its short result. Do not paste raw HTML, full search pages or a browser DOM into the conversation.
 
 ## 3. Split large requests
 

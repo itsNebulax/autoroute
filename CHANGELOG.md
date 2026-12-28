@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0
+
+- A stuck session asks a read-only Opus advisor for a diagnosis first. The Opus worker starts only if checks keep failing after that.
+- The hook records failed attempts and attaches them to the advisor or Opus worker.
+- Haiku and Sonnet workers are watched too, shell edits count as attempts, and crashing scripts count as failed checks.
+- A circuit breaker triggers after 2 identical named failures. A search counts as stuck after 9 script runs.
+- An ordinary task on Sonnet or Opus shows you, once, a tip to try /model haiku.
+- Optional hints for open-source tools (`/autoroute:tools`), shorter reports between workers, and estimated savings per launched worker in `stats`.
+- Fix: a prompt containing "author" no longer counts as a security risk.
+
 ## 1.2.0
 
 - AutoRoute notices when a Haiku or Sonnet session is stuck, and suggests handing the problem to the stronger model with everything that was tried. It uses what happens in the session, not keywords.

@@ -1,4 +1,5 @@
 // Deterministic classifier: no model call, no network, a few milliseconds.
+import { preroute } from './preroute.mjs';
 import { typedText, withoutCode } from './text.mjs';
 
 const LIGHT = [
@@ -6,8 +7,10 @@ const LIGHT = [
   ['typo', /\b(typos?|misspell\w*|spelling)\b/],
   ['formatting', /\b(re-?format|(fix|correct|clean up) (the )?([\w-]+ )?formatting|format (the |this |all )?(code|files?|project)|prettier|indentation|whitespace|sort (the )?imports)\b/],
   ['small docs', /\b(changelog|docstrings?|jsdoc|code comments?|(add|fix|update) (a |the )?(comments?|readme))\b/],
+  ['lookup', /\b((grep|glob|ripgrep)\b|\brg\b|find files?|list files?|git\s+(status|diff|log|show|blame)|read (the |this )?(error |build )?(logs?|docs?|documentation|readme))\b/],
+  ['boilerplate', /\b(boilerplate|scaffold|stub out|license header|copyright header)\b/],
   ['file operation', /\b(move|copy|delete|remove) (the |this |these |all )?([\w./-]+ ){0,3}(files?|folders?|director(y|ies))\b/],
-  ['version bump', /\bbump\b/],
+  ['version bump', /\bbump (the |our )?([\w@/.-]+ )?(version|dependenc\w*|deps|to v?\d)|\bversion bump\b/],
   ['text or value change', /\b(rewrite|reword|rephrase) (the |this )?([\w-]+ ){0,3}(paragraph|sentence|message|text|title|wording)\b|\bfix (the |a |this )?(broken |dead )?links?\b|\bset (the )?[\w.-]+ to [\w.-]+/],
   ['small change', /\b(one-?liner?|trivial|tiny|quick (fix|change|edit)|(change|update) (the )?([\w-]+ ){0,2}(text|label|colou?r|year|wording))\b/],
 ];
@@ -34,7 +37,7 @@ const HEAVY = [
 const HARD_TO_BUILD =
   /\b(implement|design|build|create|develop|optimi[sz]e|write (an?|our|the))\b(?! (an? |the )?(unit |integration )?(tests?|docs?|documentation|page|button|link)\b)[^.,;\n]{0,40}\b(algorithms?|parser|compiler|interpreter|pathfinding|physics|concurren\w+|consensus|replication|microservices?|distributed)\b/;
 const RISK = [
-  ['security', /\b(auth\w*|security|encrypt\w*|crypto\w*|passwords?|permissions?|vulnerab\w*)\b/],
+  ['security', /\b(oauth\w*|auth(?!or(?!i[sz]))\w*|security|encrypt\w*|crypto\w*|passwords?|permissions?|vulnerab\w*)\b/],
   ['money', /\b(payments?|billing|checkout|invoic\w*|purchases?)\b/],
   ['data safety', /\b(data ?loss|schema migrations?|migrate (the )?(database|data)|drop table|production (data|database))\b/],
 ];
@@ -89,11 +92,16 @@ export function classify(prompt, config, { escalations = 0, force = false, size 
   const rule = ['heavy', 'standard', 'light'].find((t) => config.rules[t].some((s) => text.includes(s.toLowerCase())));
 
   const question = QUESTION.test(text.trim()) && !REQUEST.test(text);
+  const pre = preroute(text);
+  if (pre?.tier === 'light' && !light.includes(pre.lane === 'boilerplate' ? 'boilerplate' : 'lookup')) {
+    light.push(pre.lane === 'boilerplate' ? 'boilerplate' : 'lookup');
+  }
   const known = light.length + standard.length + heavy.length > 0;
   if (!force && !rule && (question || (!known && words < 8 && !REQUEST.test(text) && !OTHER_LANGUAGE(text, words)))) return { kind: 'chat' };
 
   const onlyTopic = heavy.length === 1 && TOPICS.includes(heavy[0]) && light.some((l) => CLEARLY_SMALL.includes(l));
-  const small = light.length > 0 && (heavy.length === 0 || onlyTopic) && !REAL_WORK.test(text) && items < 3 && words < 60;
+  const lookupOnly = pre?.tier === 'light' && heavy.length === 0 && !REAL_WORK.test(text);
+  const small = (light.length > 0 && (heavy.length === 0 || onlyTopic) && !REAL_WORK.test(text) && items < 3 && words < 60) || lookupOnly;
   const dimensions = {
     difficulty: small ? 1 : heavy.length ? cap(7 + heavy.length) : 5,
     reasoning: small ? 0 : heavy.length ? cap(6 + 2 * heavy.length) : 3,
@@ -108,9 +116,12 @@ export function classify(prompt, config, { escalations = 0, force = false, size 
   const score = Math.round(3.5 * d.difficulty + 2.5 * d.reasoning + 1.5 * d.complexity + d.context + 1.5 * d.risk);
   const mode = resolveMode(config.mode, { score, risk: d.risk, escalations });
   const limit = LIMITS[mode];
-  const tier = rule ?? (score < limit.light ? 'light' : score >= limit.heavy ? 'heavy' : 'standard');
+  let tier = rule ?? (score < limit.light ? 'light' : score >= limit.heavy ? 'heavy' : 'standard');
+  // Lookups and boilerplate stay on the light tier even when the score sits near the edge.
+  if (!rule && pre?.tier === 'light' && heavy.length === 0 && !REAL_WORK.test(text)) tier = 'light';
+  const lane = pre?.lane ?? (tier === 'light' ? 'light' : tier === 'heavy' ? 'heavy' : 'standard');
   const signals = [...(rule ? [`your ${rule} rule`] : []), ...(small ? light : heavy), ...risky, ...standard].slice(0, 4);
   const margin = Math.min(Math.abs(score - limit.light), Math.abs(score - limit.heavy));
   const confidence = rule ? 'high' : !known ? 'low' : margin >= 8 ? 'high' : 'medium';
-  return { kind: 'task', tier, score, mode, confidence, signals, items, big, dimensions };
+  return { kind: 'task', tier, lane, score, mode, confidence, signals, items, big, dimensions };
 }

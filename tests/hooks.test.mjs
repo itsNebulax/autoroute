@@ -360,11 +360,11 @@ describe('hooks', { concurrency: 4 }, () => {
     assert.match(await s.command('status'), /Tip: a session on Haiku or Sonnet/);
     await on('claude-sonnet-5-5');
     assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
-    assert.equal((await s.prompt(big)).out, '');
+    assert.equal(s.ctx(await s.prompt(big)), '');
     assert.doesNotMatch(await s.command('status'), /Tip/);
     await on('claude-haiku-5-5');
     assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
-    assert.equal((await s.prompt(big)).out, '');
+    assert.equal(s.ctx(await s.prompt(big)), '');
     assert.match(s.ctx(await s.prompt('route:sonnet add a login page')), /selected sonnet/);
     await s.command('mode', 'performance');
     assert.match(s.ctx(await s.prompt(hard)), /handed to autoroute:opus-worker right away/);
@@ -403,7 +403,7 @@ describe('hooks', { concurrency: 4 }, () => {
     for (let i = 1; i <= 6; i++) {
       await edit();
       const hint = await check('ℹ pass 3\nℹ fail 2');
-      if (i === 4) assert.match(hint, /failed after 4 rounds.*autoroute:opus-worker/);
+      if (i === 4) assert.match(hint, /failed after 4 rounds.*autoroute:opus-advisor/);
       else assert.equal(hint, '', `round ${i}`);
       assert.equal(await check('ℹ pass 3\nℹ fail 2'), '', 'running it again is not another round');
     }
@@ -426,10 +426,10 @@ describe('hooks', { concurrency: 4 }, () => {
     const s = sandbox(t);
     const { edit, check } = session(s);
     for (let i = 0; i < 30; i++) assert.equal(await check('x', 'git log && grep -rn foo src'), '', 'reading is not a search');
-    for (let i = 0; i < 9; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
+    for (let i = 0; i < 8; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
     await edit();
-    for (let i = 0; i < 9; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
-    assert.match(await check('nothing', 'node search.mjs'), /10 script runs in a row/);
+    for (let i = 0; i < 8; i++) assert.equal(await check('nothing', 'node search.mjs'), '');
+    assert.match(await check('nothing', 'node search.mjs'), /9 script runs in a row/);
   });
 
   test('a passing check resets the count, and strong sessions are left alone', async (t) => {
@@ -462,7 +462,7 @@ describe('hooks', { concurrency: 4 }, () => {
     const s = sandbox(t);
     await s.hook('PostModelSwitch', { to_model: model });
     for (const p of ['the login test is still failing, fix it', 'I already tried two fixes for this bug', "that didn't fix it, the button is broken again"]) {
-      assert.match(s.ctx(await s.prompt(p)), /earlier attempts.*opus-worker now/, p);
+      assert.match(s.ctx(await s.prompt(p)), /earlier attempts.*opus-advisor now/, p);
     }
     assert.equal((await s.prompt('add a page that still works without javascript')).out, '');
   });

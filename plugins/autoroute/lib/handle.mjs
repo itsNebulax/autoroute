@@ -42,7 +42,7 @@ export function handle(input, dir) {
     case 'PermissionDenied':
       return router.onLaunchFailed(input, session);
     case 'SubagentStart':
-      return router.onWorkerStart(input, session);
+      return router.onWorkerStart(input, session, config());
     case 'SubagentStop':
       return router.onWorkerStop(input, session);
     case 'StopFailure':

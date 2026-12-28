@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MODES, SETTINGS, TIERS, loadConfig, saveConfig, sanitize, setKey } from './config.mjs';
+import { MODES, OSS_PROFILES, SETTINGS, TIERS, loadConfig, saveConfig, sanitize, setKey } from './config.mjs';
+import { formatLedger, summarizeLedger } from './ledger.mjs';
+import { listProfiles } from './oss.mjs';
 import { readEvents } from './state.mjs';
 
 const MODE_TEXT = {
@@ -41,6 +43,8 @@ export function runCommand(name, args, dir, session) {
       return stats(words, dir, session);
     case 'config':
       return configure(words, String(args ?? ''), config, dir);
+    case 'tools':
+      return tools(words, config, dir);
     default:
       return null;
   }
@@ -95,7 +99,10 @@ function stats(words, dir, session) {
   if (!['all', 'session'].includes(scope)) return 'Use /autoroute:stats, /autoroute:stats session or /autoroute:stats reset';
   const events = readEvents(dir).filter((e) => scope === 'all' || e.session === session.id);
   const { all, blocked, failed } = summarize(events);
-  if (!all.length && !blocked.length && !failed && !events.some((e) => e.e === 'stuck')) return `No worker runs recorded ${scope === 'all' ? 'yet' : 'in this session'}.`;
+  const ledger = summarizeLedger(events);
+  if (!all.length && !blocked.length && !failed && !events.some((e) => e.e === 'stuck' || e.e === 'circuit' || e.e === 'route')) {
+    return `No worker runs recorded ${scope === 'all' ? 'yet' : 'in this session'}.`;
+  }
 
   const out = [`AutoRoute stats, ${scope === 'all' ? 'all sessions' : 'this session'}`, '', `  ${'Model'.padEnd(26)}${'Tasks'.padStart(6)}${'Total time'.padStart(13)}${'Average'.padStart(11)}`];
   const groups = group(all);
@@ -113,13 +120,17 @@ function stats(words, dir, session) {
     `  Blocked:      ${blocked.length ? pairs(count(blocked, 'guard')) : 'none'}`,
   );
   const stuck = events.filter((e) => e.e === 'stuck').length;
+  const circuits = events.filter((e) => e.e === 'circuit').length;
   if (stuck) out.push(`  Got stuck:    ${stuck} (checks kept failing, so a stronger model was suggested)`);
+  if (circuits) out.push(`  Circuit:      ${circuits} (the same check output repeated, so a stronger model was suggested)`);
   if (failed) out.push(`  Failed to start: ${failed}`);
   out.push(
     `  Tokens:       ${tokens.length ? `${tokens.reduce((n, a) => n + a.tokens, 0).toLocaleString('en-US')} in the final requests of ${tokens.length} foreground task(s)` : 'not reported by Claude Code for background workers'}`,
     '',
-    'Times are wall-clock. AutoRoute does not estimate savings. For real usage, run /usage.',
+    'Times are wall-clock. For real usage, run /usage.',
   );
+  const savings = formatLedger(ledger, scope);
+  if (savings) out.push('', savings);
   return out.join('\n');
 }
 const modelOf = (a) => a.model ?? a.resolved ?? a.alias ?? 'unknown';
@@ -127,6 +138,38 @@ function group(list) {
   const map = new Map();
   for (const a of list) map.set(modelOf(a), [...(map.get(modelOf(a)) ?? []), a]);
   return map;
+}
+
+function tools(words, config, dir) {
+  const [action, name] = words;
+  if (!action || action === 'show') {
+    const rows = listProfiles(config).map((p) => `  ${p.name.padEnd(14)} ${p.group.padEnd(10)} ${p.enabled ? 'on' : 'off'}  ${p.title}`);
+    return [
+      `Open-source tool routing is ${config.oss.enabled ? 'on' : 'off'}.`,
+      '',
+      ...rows,
+      '',
+      'Turn it on with /autoroute:config set oss.enabled on',
+      'Enable one profile with /autoroute:tools enable crawl4ai',
+      'AutoRoute does not install or start these programs. Set them up yourself.',
+    ].join('\n');
+  }
+  if (action === 'enable' || action === 'disable') {
+    if (!OSS_PROFILES.includes(name)) return `Unknown profile "${name ?? ''}". Choose ${OSS_PROFILES.join(', ')}.`;
+    config.oss[name] = action === 'enable';
+    if (action === 'enable') {
+      config.oss.enabled = true;
+      if (!config.oss.profiles.includes(name)) config.oss.profiles = [...config.oss.profiles, name];
+    } else {
+      const before = config.oss.profiles;
+      config.oss.profiles = before.filter((p) => p !== name);
+      // An empty list means every profile, so removing the last one turns routing off instead.
+      if (before.length && !config.oss.profiles.length) config.oss.enabled = false;
+    }
+    saveConfig(dir, config);
+    return `${name} is now ${action === 'enable' ? 'on' : 'off'}. OSS routing is ${config.oss.enabled ? 'on' : 'off'}.`;
+  }
+  return 'Use /autoroute:tools, /autoroute:tools enable <profile> or /autoroute:tools disable <profile>.';
 }
 
 function configure(words, raw, config, dir) {

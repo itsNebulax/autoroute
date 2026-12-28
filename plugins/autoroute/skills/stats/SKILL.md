@@ -1,6 +1,6 @@
 ---
 name: stats
-description: Show task counts, run times, escalations and results per model
+description: Show task counts, run times, escalations, results and estimated token savings
 argument-hint: "[session|all|reset]"
 disable-model-invocation: true
 ---
