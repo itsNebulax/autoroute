@@ -109,19 +109,15 @@ for (const [want, prompts] of Object.entries(cases)) {
 }
 
 test('modes shift the same task between models', () => {
-  const risky = 'add a new payment method to checkout with encrypted storage and tests for the page';
-  assert.equal(tier(risky, 'eco'), 'standard');
-  assert.equal(tier(risky, 'performance'), 'heavy');
   assert.equal(tier('fix the race condition in the queue', 'eco'), 'standard');
+  assert.equal(tier('fix the race condition in the queue', 'performance'), 'heavy');
 });
 
-test('auto mode follows risk, difficulty and earlier escalations', () => {
-  assert.equal(resolveMode('auto', { score: 10, risk: 0 }), 'eco');
-  assert.equal(resolveMode('auto', { score: 30, risk: 0 }), 'balanced');
-  assert.equal(resolveMode('auto', { score: 30, risk: 7 }), 'balanced');
-  assert.equal(resolveMode('auto', { score: 30, risk: 9 }), 'performance');
-  assert.equal(resolveMode('auto', { score: 10, risk: 0, escalations: 2 }), 'performance');
-  assert.equal(resolveMode('eco', { score: 90, risk: 9 }), 'eco');
+test('auto mode follows difficulty and earlier escalations', () => {
+  assert.equal(resolveMode('auto', { score: 10 }), 'eco');
+  assert.equal(resolveMode('auto', { score: 30 }), 'balanced');
+  assert.equal(resolveMode('auto', { score: 10, escalations: 2 }), 'performance');
+  assert.equal(resolveMode('eco', { score: 90 }), 'eco');
 });
 
 test('pasted code and logs do not count as the request', () => {
@@ -148,7 +144,7 @@ test('big jobs are recognised, small ones are not', () => {
   const big = (p) => Boolean(classify(p, sanitize({})).big);
   for (const p of [
     'add JSDoc and tests to every module in src/lib',
-    'add docstrings to all functions',
+    'add docstrings to all functions in src',
     'for each endpoint, add request validation and a test',
     'convert all of the class components to hooks',
     'fix the bug in a.ts, b.ts, c.ts, d.ts and e.ts',

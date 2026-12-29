@@ -23,7 +23,7 @@ test('with nothing tried yet, one fix comes before the advisor', async (t) => {
 
 test('after recorded failures the advisor comes first', async (t) => {
   const s = await haiku(t);
-  await s.hook('PreToolUse', { tool_name: 'Edit', model: 'claude-haiku-5-5', tool_input: { file_path: 'a.js' } });
+  await s.hook('PostToolUse', { tool_name: 'Edit', model: 'claude-haiku-5-5', tool_input: { file_path: 'a.js' } });
   await s.hook('PostToolUse', { tool_name: 'Bash', model: 'claude-haiku-5-5', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ℹ fail 2' } });
   assert.match(s.ctx(await s.prompt('that did not fix it either')), /diagnosis from autoroute:opus-advisor before another attempt/);
 });

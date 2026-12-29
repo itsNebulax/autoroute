@@ -5,19 +5,50 @@ import { normalizePath } from './header.mjs';
 
 const CHECK = /\b(tests?|spec|jest|vitest|mocha|pytest|unittest|rspec|phpunit|ctest|tsc|typecheck|lint|build|check|cargo|make|gradlew?|mvn)\b/;
 const READER = /^\s*(cd|cat|head|tail|grep|rg|ls|dir|type|less|more|git|find|sed|awk|Get-Content|Select-String)\b/i;
-const FAILED = [
-  /^\s*(ℹ|#) fail [1-9]/m, // node:test
-  /^\s*(✖|✗|✘|×) /m,
-  /^not ok \d/m, // TAP
-  /\b[1-9]\d* (failed|failing|failures?|errors?)\b/i, // jest, vitest, mocha, pytest, tsc, eslint
-  /^(FAIL|FAILED|--- FAIL)\b/m, // jest, go
-  /test result: FAILED|BUILD FAILED|error(\[E\d+\]| TS\d+)|npm (ERR!|error)/,
-  /\bexit(ed)?( code| status)?:? [1-9]/i,
-];
-const PASSED = [/^\s*(ℹ|#) fail 0\b/m, /\b[1-9]\d* (passed|passing)\b/i, /test result: ok|BUILD SUCCESS/, /^ok\s/m, /\b0 errors\b/i, /\bexit(ed)?( code| status)?:? 0\b/i];
+// The line a runner ends with. Test names, fixtures and logs can say "2 errors" too, so this decides first.
+const SUMMARY_FAILED = new RegExp(
+  [
+    '(?:ℹ|#) fail [1-9]', // node:test
+    '(?:Tests?|Test Suites|Test Files):?[ \\t].*\\b[1-9]\\d* failed', // jest, vitest
+    '=*[ \\t]*(?:\\d+ \\w+, )*[1-9]\\d* (?:failed|errors?)\\b.* in [\\d.]+s', // pytest
+    '[1-9]\\d* failing\\b', // mocha
+    '[1-9]\\d* fail[ \\t]*$', // bun
+    'test result: FAILED|(?:\\[\\w+\\] )?BUILD FAIL|FAILED \\(|--- FAIL|FAIL[ \\t]*$', // cargo, gradle, maven, unittest, go
+    '✖ \\d+ problems? \\([1-9]|Found [1-9]\\d* errors?\\b', // eslint, tsc
+    'exit(?:ed)?(?: code| status)?:? [1-9]\\d*[ \\t]*$',
+  ].map((line) => `^[ \\t]*(?:${line})`).join('|'),
+  'm',
+);
+const SUMMARY_PASSED = new RegExp(
+  [
+    '(?:ℹ|#) fail 0\\b',
+    'Tests:?[ \\t].*\\b[1-9]\\d* passed',
+    '=*[ \\t]*(?:\\d+ \\w+, )*[1-9]\\d* passed\\b.* in [\\d.]+s',
+    '[1-9]\\d* passing\\b',
+    '0 fail[ \\t]*$',
+    'test result: ok|(?:\\[\\w+\\] )?BUILD SUCCESS|OK[ \\t]*(?:\\(|$)|ok[ \\t]+\\S+[ \\t]+(?:[\\d.]+s|\\(cached\\))',
+    '✖ \\d+ problems? \\(0 errors|Found 0 errors\\b',
+    'exit(?:ed)?(?: code| status)?:? 0[ \\t]*$',
+  ].map((line) => `^[ \\t]*(?:${line}).*`).join('|'),
+  'gm',
+);
+// Only for output without such a line.
+const FAILED = [/^[ \t]*(✖|✗|✘|×) /m, /^not ok \d/m, /\b[1-9]\d* (failed|failing|failures?|errors?)\b/i, /^(FAIL|FAILED)\b/m, /error(\[E\d+\]| TS\d+)|npm (ERR!|error)/, /\bexit(ed)?( code| status)?:? [1-9]/i,
+  /^\s*(\[ERROR\] |error during build:|> Build error occurred|Failed to type check|Build FAILED\.)/m]; // maven, vite, next, dotnet
+const PASSED = [/\b[1-9]\d* (passed|passing)\b/i, /^ok\s/m, /\b0 errors\b/i];
+
+// Setting up packages or formatting says nothing about the problem, whether it works or not.
+const CHORE = /\b(npm|pnpm|yarn|bun)\s+(-\S+\s+)*(i|install|ci|add|remove|uninstall|update|ls|list|outdated|audit|init|view|why)\b|(^|\b(npx|pnpm|yarn|bunx)\s+(-\S+\s+)*)\s*prettier\b|\bpip3?\s+(install|list|freeze)\b/;
+const partsOf = (command, limit) => String(command ?? '').slice(0, limit).split(/&&|\|\||[;|\n]/).filter((part) => !CHORE.test(part));
+
+const TESTS = /\b(tests?|spec|jest|vitest|mocha|pytest|unittest|rspec|phpunit|ctest)\b/;
+/** A build or lint that passes does not show that failing tests are fixed. */
+export const settles = (passed, failing) => !TESTS.test(failing ?? '') || TESTS.test(passed);
+// `python check.py` that ends well may be a search that found nothing, so its exit code is no verdict.
+const SCRIPT = /\b(node|python3?|py|deno|bun|ruby|php|perl)\s+[^\s-]\S*\.\w+/;
 
 /** Runs code, as opposed to reading files or using git. */
-export const runsCode = (command) => /(^|[\s;&|(])(node|python3?|py|deno|bun|ruby|php|perl|java|go run|cargo run|npx|npm|pnpm|yarn)\s/.test(String(command ?? '').slice(0, 20_000));
+export const runsCode = (command) => partsOf(command, 20_000).some((part) => /(^|[\s;&|(])(node|python3?|py|deno|bun|ruby|php|perl|java|go run|cargo run|npx|npm|pnpm|yarn)\s/.test(part));
 
 /** Changes a project file without the edit tools, such as `sed -i` or a redirect. */
 export function shellEdits(command, cwd = '.') {
@@ -40,14 +71,26 @@ export const crashed = (output) => /Traceback \(most recent call last\)|^\s*(Unc
 export const isTestFile = (file) =>
   /(^|[\\/])(tests?|specs?|__tests__)[\\/]|[._-](test|spec)\.\w+$|(^|[\\/])test_[^\\/]*\.py$/i.test(String(file ?? ''));
 
+/** Without a pipe or a chain, a command that failed is reported as failed, so its output has nothing to add. */
+export const exitKnown = (command) => !/[|;\n]|[^&]&$/.test(String(command ?? '').trim());
+
 /** true: a check failed, false: it passed, null: not a check, or no way to tell. */
 export function checkFailed(command, output, errored) {
   // Reading a build log or grepping for "test" is not running a check.
-  const parts = String(command ?? '').slice(0, 5000).split(/&&|\|\||[;|\n]/);
-  if (!parts.some((part) => !READER.test(part) && CHECK.test(part))) return null;
+  const checks = partsOf(command, 5000).filter((part) => !READER.test(part) && CHECK.test(part)).length;
+  if (!checks) return null;
   if (errored) return true;
-  const text = String(output ?? '').slice(-20_000);
-  if (FAILED.some((re) => re.test(text))) return true;
+  let text = String(output ?? '').slice(-20_000);
+  if (SUMMARY_FAILED.test(text)) return true;
+  const passed = [...text.matchAll(SUMMARY_PASSED)].at(-1);
+  if (passed) {
+    if (checks === 1 || exitKnown(command)) return false;
+    text = text.slice(passed.index + passed[0].length); // what the next check in the chain said
+    return FAILED.some((re) => re.test(text));
+  }
+  // It ended without an error, so loose words in its output prove nothing.
+  if (exitKnown(command) && !SCRIPT.test(command)) return false;
+  if (!exitKnown(command) && FAILED.some((re) => re.test(text))) return true;
   // A check that succeeds without a word, such as `tsc --noEmit`, passed. Behind a pipe, silence proves nothing.
   if (!text.trim() && !String(command).includes('|')) return false;
   return PASSED.some((re) => re.test(text)) ? false : null;

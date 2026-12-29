@@ -9,7 +9,7 @@ It needs Node.js 20 or later on PATH and works with your normal Claude Code sign
 | `/autoroute:enable`, `/autoroute:disable` | Turn routing on or off |
 | `/autoroute:status` | Mode, model versions, running workers |
 | `/autoroute:mode [eco\|balanced\|performance\|auto]` | Show or set the mode |
-| `/autoroute:stats [session\|all\|reset]` | Task counts, times, escalations, estimated tokens saved |
+| `/autoroute:stats [session\|all\|reset]` | Task counts, times, escalations, results |
 | `/autoroute:config` | All settings and routing rules |
 | `/autoroute:tools` | Open-source tool profiles |
 
@@ -19,7 +19,7 @@ Install it:
 /plugin install autoroute --marketplace itsNebulax/autoroute
 ```
 
-A bar above the message box shows where each message goes and lets you force a model or turn AutoRoute off.
+A bar above the message box shows where each message goes and lets you pick a model or turn AutoRoute off.
 
 Add `route:haiku`, `route:sonnet`, `route:opus`, `route:fable` or `route:off` to a prompt to choose for that prompt only.
 

@@ -15,8 +15,35 @@ function cut(text, open, close, end) {
   }
 }
 
-/** Removes pasted text and editor context, leaving what the user typed. */
-export const typedText = (prompt) => cut(cut(prompt, '<pasted_content', '</pasted_content', '>'), '<ide_', '</ide_', '>');
+// Timestamps, levels, stack frames and compiler positions at the start of a line, with or without a bullet.
+const LOG_LINE =
+  /^\s*(?:(?:[-*•]|\d{1,5}[.)])\s+)?(?:\[?\d{4}-\d\d-\d\d[T ]\d\d:|\[?\d\d:\d\d:\d\d|\[?(?:ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE|FATAL)\b|\[(?:error|warn(?:ing)?|info|debug|trace|fatal)\]|[✖✗✘✔✓] )|^\s+at \S|^\s*File "[^"]*", line \d|^\s*npm (?:ERR!|error|warn) |^\s*\w{0,60}(?:Error|Exception): |^\s*[\w./\\-]{1,200}\.\w{1,8}[:(]\d+/;
+
+/** Drops a log that was pasted without a mark: five or more such lines in one block, and what lies between them. */
+function withoutLogs(text) {
+  const lines = text.split('\n');
+  if (lines.length < 5) return text;
+  const out = [];
+  let first = 0; // where the current block's log starts in `out`
+  let last = 0;
+  let found = 0;
+  const close = () => {
+    if (found >= 5) out.splice(first, last - first);
+    found = 0;
+  };
+  for (const line of lines) {
+    if (!line.trim()) close();
+    out.push(line);
+    if (!LOG_LINE.test(line.slice(0, 300))) continue;
+    if (!found++) first = out.length - 1;
+    last = out.length;
+  }
+  close();
+  return out.join('\n');
+}
+
+/** Removes pasted text, logs and editor context, leaving what the user typed. */
+export const typedText = (prompt) => withoutLogs(cut(cut(prompt, '<pasted_content', '</pasted_content', '>'), '<ide_', '</ide_', '>'));
 
 export const withoutCode = (text) => cut(text, '```', '```', '```').split('```')[0];
 

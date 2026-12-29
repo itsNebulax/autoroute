@@ -2,14 +2,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { sortFor } from '../lib/classify.mjs'
-import { fastRoute, isFast } from '../lib/tier.mjs'
+import { fastRoute, sanitize, whoDoes } from '../lib/tier.mjs'
 import type { Settings } from '../types'
 
 const settings = atom({ plugin: 'autoroute', key: 'settings' } as const, null)
 const last = atom({ plugin: 'autoroute', key: 'last' } as const, '')
 
-const MODELS = { light: 'haiku', standard: 'sonnet', heavy: 'opus' }
 const title = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
 // The data folder of this install, named by Claude Code after the plugin and where it came from.
@@ -36,24 +34,40 @@ async function dataDir($: EngineInterface) {
 /** The settings, `{}` when there are none yet, null when the file does not parse. */
 async function readConfig($: EngineInterface): Promise<Record<string, any> | null> {
   const file = `${await dataDir($)}/config.json`
-  if (!(await $.fs.exists(file))) return {}
   try {
     return JSON.parse(String(await $.fs.read(file)))
   } catch {
-    return null
+    return (await $.fs.exists(file)) ? null : {}
   }
 }
 
-// Starting Node costs about 0.2 s, so only prompts that need stored state wait for it.
+// Starting Node costs about 0.2 s, so only prompts that need stored state wait for it. Gives its note.
 async function runHook($: EngineInterface, input: object) {
   const data = await dataDir($)
   const ran = await $.process.run(['node', `${$.plugin.root}/scripts/hook.mjs`], { stdin: JSON.stringify(input), env: { CLAUDE_PLUGIN_DATA: data } })
-  return ran.stdout ? JSON.parse(ran.stdout) : null
+  const out = ran.stdout ? JSON.parse(ran.stdout) : null
+  if (out?.systemMessage) $.ui.toast(out.systemMessage)
+  return (out?.hookSpecificOutput?.additionalContext as string | undefined) ?? null
+}
+
+/** What the Node hook says about an edit while a worker runs. */
+async function askGuard($: EngineInterface, tool_name: string, tool_input: object, agent_id?: string) {
+  const [session_id, cwd] = await Promise.all([$.session.id(), $.session.cwd()])
+  const data = await dataDir($)
+  const input = { hook_event_name: 'PreToolUse', session_id, cwd, tool_name, tool_input, agent_id }
+  const ran = await $.process.run(['node', `${$.plugin.root}/scripts/hook.mjs`], { stdin: JSON.stringify(input), env: { CLAUDE_PLUGIN_DATA: data } })
+  return ran.stdout ? JSON.parse(ran.stdout).hookSpecificOutput : null
 }
 
 async function show($: EngineInterface, raw: Record<string, any>) {
-  const next: Settings = { enabled: raw.enabled !== false, pin: raw.pin ?? 'none', delegate: raw.delegate ?? 'big' }
+  const next: Settings = sanitize(raw)
   await update($, settings, () => next)
+}
+
+/** Whether a worker was started in this session. Only then can Node name one to go on with. */
+async function hasWorkers($: EngineInterface) {
+  const agents = await $.fs.list(`${await dataDir($)}/sessions/${await $.session.id()}/agents`).catch(() => [])
+  return agents.length > 0
 }
 
 async function change($: EngineInterface, patch: Partial<Settings>) {
@@ -98,28 +112,30 @@ export const register: Register = on => {
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const below = await next(e)
     const raw = (await readConfig($)) ?? {}
-    const text = e.prompt ?? ''
-    let note: string | null = null
-    if (isFast(text, raw)) {
-      if (e.permission_mode !== 'plan') note = fastRoute(text, raw, model)
-      void readModel($).then(m => (model = m)) // for the next message, in case /model changed
-      void runHook($, e).catch(() => {}) // bookkeeping only: nothing waits for it
-    } else {
-      const out = await runHook($, e).catch(() => null)
-      note = out?.hookSpecificOutput?.additionalContext ?? null
-      if (out?.systemMessage) $.ui.toast(out.systemMessage)
-    }
+    const fast = fastRoute(e.prompt ?? '', raw, model, e.permission_mode === 'plan')
+    const ran = runHook($, e).catch(() => null) // bookkeeping only, unless its note is needed
+    const note = fast.wait || (fast.note && (await hasWorkers($))) ? ((await ran) ?? fast.note) : fast.note
     await show($, raw)
-    if (!/^\s*[<\/]/.test(text)) {
-      const forced = /(?:^|\s)route:(haiku|sonnet|opus|fable|off)\b/i.exec(text)?.[1]?.toLowerCase() ?? (raw.pin && raw.pin !== 'none' ? raw.pin : null)
-      const rules = { light: [], standard: [], heavy: [], ...raw.rules }
-      const sorted = raw.enabled === false || e.permission_mode === 'plan' ? null : sortFor(text, { mode: raw.mode ?? 'auto', rules })
-      const models = { ...MODELS, ...raw.models }
-      const sent = forced ? `${title(forced)} (your pick)` : sorted ? `${title(String(models[sorted.tier as keyof typeof MODELS]))} for ${sorted.why}` : ''
-      await update($, last, () => sent)
-    }
+    // /model may have changed: the row and the next message use the new one, and nothing waits for it
+    void readModel($)
+      .then(m => {
+        model = m
+        return fast.task === null ? undefined : update($, last, () => (fast.task ? whoDoes(note, m) : ''))
+      })
+      .catch(() => {})
     return note ? { ...below, additionalContext: [...(below.additionalContext ?? []), note] } : below
   }).catch((_$, e, next) => next(e)) // a broken band must never swallow a message
+
+  // Two agents must not edit one file. Only a running worker makes that possible, so other edits do not start Node.
+  on('tool.call', { tool: ['Edit', 'Write', 'NotebookEdit'] }, async ($, e, next) => {
+    const running = await $.fs.list(`${await dataDir($)}/sessions/${await $.session.id()}/active`).catch(() => [])
+    if (!running.length) return next(e)
+    const file = { file_path: 'file_path' in e ? e.file_path : undefined, notebook_path: 'notebook_path' in e ? e.notebook_path : undefined }
+    const says = await askGuard($, e.tool, file, e.agentId).catch(() => null)
+    if (says?.permissionDecision === 'deny') return { deny: says.permissionDecisionReason }
+    const ran = await next(e)
+    return says?.additionalContext && ran.deny === undefined ? { ...ran, context: [...(ran.context ?? []), says.additionalContext] } : ran
+  }).catch((_$, e, next) => next(e)) // a broken guard must never stop an edit
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (!noted) {
@@ -127,8 +143,7 @@ export const register: Register = on => {
       await noteDrawn($, e.surface)
     }
     if (e.props.hasSurvey) return next(e)
-    const raw = (await readConfig($)) ?? {}
-    const now = (await read($, settings)) ?? { enabled: raw.enabled !== false, pin: raw.pin ?? 'none', delegate: raw.delegate ?? 'big' }
+    const now = (await read($, settings)) ?? sanitize((await readConfig($)) ?? {})
     // Other mods share this slot: theirs stays below ours.
     const below = await next(e).catch(() => undefined)
     const sent = await read($, last)

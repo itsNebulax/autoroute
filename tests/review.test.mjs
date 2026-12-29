@@ -34,7 +34,7 @@ test('a project under a folder named test is still watched', async (t) => {
   const model = 'claude-haiku-5-5';
   let hint = '';
   for (let i = 0; i < 4; i++) {
-    await s.hook('PreToolUse', { cwd, tool_name: 'Edit', model, tool_input: { file_path: path.join(cwd, 'a.js') } });
+    await s.hook('PostToolUse', { cwd, tool_name: 'Edit', model, tool_input: { file_path: path.join(cwd, 'a.js') } });
     hint ||= s.ctx(await s.hook('PostToolUse', { cwd, tool_name: 'Bash', model, tool_input: { command: 'npm test' }, tool_response: { stdout: 'ℹ fail 2' } }));
   }
   assert.match(hint, /opus-advisor/);

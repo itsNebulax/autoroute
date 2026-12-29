@@ -10,7 +10,7 @@ import { compressHandoff } from '../plugins/autoroute/lib/compress.mjs';
 import { loadConfig, sanitize } from '../plugins/autoroute/lib/config.mjs';
 import { handle } from '../plugins/autoroute/lib/handle.mjs';
 import { listProfiles } from '../plugins/autoroute/lib/oss.mjs';
-import { Session, readEvents } from '../plugins/autoroute/lib/state.mjs';
+import { Session } from '../plugins/autoroute/lib/state.mjs';
 import { checkFailed } from '../plugins/autoroute/lib/stuck.mjs';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'autoroute-'));
@@ -50,15 +50,16 @@ test('disabling the only tool leaves the others off', () => {
   assert.deepEqual(listProfiles(loadConfig(dir).config).filter((p) => p.enabled), []);
 });
 
-test('savings are counted only for workers that launched', () => {
+test('stats claim no savings: a background worker reports no tokens', async () => {
   const { dir, run, ask } = start('claude-opus-5');
   ask('add tests to every module in src');
-  const total = () => readEvents(dir).reduce((n, e) => n + (e.savedCost ?? 0), 0);
-  assert.equal(total(), 0);
   const call = { tool_name: 'Agent', tool_use_id: 'u1', tool_input: { subagent_type: 'autoroute:haiku-worker', prompt: 'x' } };
   run({ hook_event_name: 'PreToolUse', ...call });
   run({ hook_event_name: 'PostToolUse', ...call, tool_response: { agentId: 'a1', status: 'async_launched' } });
-  assert.ok(total() > 0);
+  const text = runCommand('stats', '', dir, new Session(dir, 's'));
+  assert.match(text, /Tasks seen: +1/);
+  assert.match(text, /Tokens: +not reported/);
+  assert.doesNotMatch(text, /saved|savings|cost index/i);
 });
 
 test('bump and log reading are not misread', () => {

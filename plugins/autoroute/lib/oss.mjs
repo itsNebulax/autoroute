@@ -83,8 +83,6 @@ export const PROFILES = {
   },
 };
 
-export const GROUPS = ['scrape', 'search', 'browser', 'workflow', 'tts', 'sandbox'];
-
 const enabledProfiles = (config) => {
   if (!config?.oss?.enabled) return [];
   const wanted = config.oss.profiles?.length ? config.oss.profiles : Object.keys(PROFILES);

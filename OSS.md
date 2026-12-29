@@ -20,7 +20,7 @@ AutoRoute can tell Claude to hand heavy extraction work to free, self-hostable t
 | `e2b` | sandbox | Isolated code sandbox |
 | `daytona` | sandbox | Isolated workspace |
 
-Defaults live in `plugins/autoroute/profiles/defaults.json`. Routing stays off until you opt in.
+Routing stays off until you opt in. If you turn it on without choosing a profile, all of them are on.
 
 ## Install
 

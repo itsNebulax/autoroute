@@ -9,19 +9,27 @@ AutoRoute → Haiku (haiku-worker): lib-hardening · repetitive work across 8 mo
 ```
 
 - **Workers only when they pay off.** Starting a worker has a cost, so ordinary tasks are done directly.
-- **Notices when a cheaper model is stuck.** It looks at what happens: checks that keep failing after changes, or many script runs without progress. The stronger model gets what was already tried.
+- **Notices when a cheaper model is stuck.** It looks at what happens: checks that keep failing after changes, or many script runs that print the same thing. The stronger model gets what was already tried.
 - **Conflict guards.** Two workers cannot use the edit tools on the same file at once, and the number of workers is limited.
 - **You decide.** Add `route:opus` to a prompt to pick a worker's model, or `route:off` to skip routing.
 - **Light.** Prompts are judged by a script on your computer, without calling a model.
-- **A bar instead of commands.** A row above the message box shows where each message goes, with buttons to force a model or turn AutoRoute off.
+- **A bar instead of commands.** A row above the message box shows where each message goes, with buttons to pick a model or turn AutoRoute off.
 
 Claude makes the final decision to delegate, and AutoRoute cannot change your session's model for you. See [Limitations](#limitations).
+
+## New in 2.1.0
+
+- **Better stuck detection.** Successful checks of more tools clear the count, more failures hidden by `| tail` are noticed, and an old failure or a passing build no longer confuses it.
+- **Fewer needless hand-overs.** With `delegate tier`, small visual edits stay in your session, hard tasks are never handed to a weaker model, and a follow-up can go back to the worker that already knows the project.
+- **File edits no longer wait for Node** unless a worker is running.
+
+**2.1.0 was measured with two runs per task only.** Ordinary work cost about the same as with 2.0.0, and it missed long searches, which was fixed afterwards and not re-run ([details](docs/MEASUREMENTS.md#version-210)). The [changelog](CHANGELOG.md) lists all changes.
 
 ## New in 2.0.0
 
 - **A diagnosis before a takeover.** A stuck session first asks a read-only Opus advisor, with a log of what already failed.
 - **Cheap workers are watched too**, and shell edits and crashing scripts count as attempts.
-- **`delegate tier`** hands over only 3D, animation, hard problems and large jobs: `/autoroute:config set delegate tier`.
+- **`delegate tier`** hands over only 3D, animation, hard problems and large jobs: `/autoroute:config set delegate tier`. See [Settings](#settings).
 - **Faster sorting.** It runs inside Claude Code: in five first-message runs AutoRoute held a plain message for 12 to 98 ms, against about 200 ms to start Node.
 - **Smaller workers.** The Sonnet and Opus workers load a short tool list, which about halved what they start with (31,000 to 15,000 tokens, measured before web search was added back). They have no access to your skills, and of MCP servers only Blender and Roblox Studio.
 
@@ -31,7 +39,7 @@ In a few runs on 28 December 2026, a Haiku session with 2.0.0 passed a task that
 
 This matters more than anything the plugin does. Run `/model haiku` or `/model sonnet` in Claude Code.
 
-We ran the same tasks in small demo projects and compared the cost at API prices:
+We ran the same tasks in small demo projects and compared the cost at API prices. These numbers are from version 1.1.0 (22 December 2026) and were not measured again for later versions:
 
 | Task | Opus alone | Opus + AutoRoute | Sonnet + AutoRoute | Haiku + AutoRoute |
 | --- | --- | --- | --- | --- |
@@ -53,13 +61,14 @@ This is a small test, mostly one run per number, on easy to moderately hard task
 
 In a session on Haiku or Sonnet, AutoRoute suggests the stronger model when:
 
-- the tests, build or lint still fail after 4 rounds of changes to the code
-- 9 script runs in a row lead to no change in the project and no passing check
+- the tests, build or lint still fail after 4 rounds of changes to the code without progress (fewer failures, more passing tests or a new error starts the count again). A failure that was there before any edit does not count, unless you asked to fix something
+- the same named failure comes back after 3 rounds of changes. A taken port or a network error does not count here
+- 9 script runs in a row with no edit in between, printing the same output, or any output when you asked to fix or pass something
 - you say that earlier attempts did not work, for example "it's still broken"
 
-It reads the output of the checks, so it also notices failures that a command such as `npm test | tail` hides. Changes to test files do not count as attempts. This runs in the background and adds no waiting. The suggestion comes once per request, and Claude decides.
+It reads the output of the checks, so it also notices failures that a command such as `npm test | tail` hides. The summary line of the test runner decides, not words in test names or logs. Changes to test files do not count as attempts. This runs in the background and adds no waiting. What was tried is remembered until a check passes (for failing tests, a test run) or you start a new task, so "continue" does not start over. The suggestion comes at most once per message, or again after a check has passed, and Claude decides.
 
-`/autoroute:config set stuckAfter 6` makes it more patient (6 rounds, or 13 script runs), and `0` turns it off.
+`/autoroute:config set stuckAfter 6` makes it more patient (6 rounds, or 13 script runs), and `0` turns it all off. The same named failure has its own limit: `/autoroute:config set circuitAfter 5`.
 
 ## Install
 
@@ -88,7 +97,7 @@ claude --plugin-dir ./plugins/autoroute
 | `/autoroute:disable` | Turn routing off |
 | `/autoroute:status` | Mode, model versions, last estimate, running workers |
 | `/autoroute:mode [name]` | Show or set the mode |
-| `/autoroute:stats [session\|all\|reset]` | Task counts, times, results, escalations, blocked launches, estimated savings per launched worker |
+| `/autoroute:stats [session\|all\|reset]` | Task counts, times, results, escalations, blocked launches |
 | `/autoroute:config` | Show or change settings and rules |
 | `/autoroute:tools [enable\|disable] [profile]` | Show or enable open-source tool hints, see [OSS.md](OSS.md) |
 | `/autoroute:route [task]` | Route a task explicitly |
@@ -101,20 +110,20 @@ These choose the suggested worker. They do not change your session's own model.
 
 - For one prompt, add `route:haiku`, `route:sonnet`, `route:opus` or `route:fable` as a separate word.
 - To skip routing for one prompt, add `route:off`.
-- For all routed prompts, run `/autoroute:config set pin opus`. Undo it with `/autoroute:config set pin none`.
+- For all routed prompts, run `/autoroute:config set pin opus`. Undo it with `/autoroute:config set pin none`. A pinned model cheaper than your session gets a worker only for large jobs, because a worker costs more than it saves on small ones. For the same reason, light jobs such as a typo or `git status` stay in your session with any pin. Use `/model haiku` to run everything on Haiku, or `/model opus` for Opus. With `delegate` set to `always`, every task gets the worker.
 
 Questions, short replies, plan mode and other slash commands are not routed, even with a pin. Writing `route:opus` (or another `route:`) in a prompt does route it, question or not.
 
 ## Modes
 
-The mode sets how readily a task counts as hard. In `performance` mode, or when `auto` picks it, a task that looks hard goes to the stronger model right away. In the others it is tried on your session's model first.
+The mode sets how readily a task counts as hard. Words such as password or payment never make a task hard by themselves. In `performance` mode, or when `auto` picks it, a task that looks hard goes to the stronger model right away. In the others it is tried on your session's model first.
 
 | Mode | Behaviour |
 | --- | --- |
 | `eco` | Several signs have to point to a hard task |
 | `balanced` | One strong sign, such as a race condition, is enough |
-| `performance` | Fewer signs are needed, for example on risky changes |
-| `auto` (default) | Picks one of the three for each prompt: `performance` when security, payment or data-loss risks come together and after repeated escalations, `eco` for simple tasks, `balanced` for the rest |
+| `performance` | One strong sign is enough, and the stronger model starts right away |
+| `auto` (default) | Picks one of the three for each prompt: `performance` after repeated escalations, `eco` for simple tasks, `balanced` for the rest |
 
 ## Settings
 
@@ -130,9 +139,9 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxParallel` | `4` | 1 to 16 workers at once |
 | `maxEscalations` | `2` | 0 to 3 per task |
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
-| `delegate` | `big` | `big`: workers only when they pay off. `tier`: only 3D, animation and hard problems go to Opus, and large multi-part jobs to Sonnet; everything else stays, because a worker costs more than doing it. `always`: a worker for every task, which usually costs more |
+| `delegate` | `big` | `big`: workers only when they pay off. `tier`: 3D, animation and hard problems go to Opus unless your session is already as strong, large interface or gameplay jobs from a Haiku session to Sonnet, and other large jobs from an Opus or Fable session to Haiku; everything else stays, small visual edits too, because a worker costs more than doing it. `always`: a worker for every task, which usually costs more |
 | `stuckAfter` | `4` | 0 to 20 failed rounds before a stronger model is suggested, `0` is off |
-| `circuitAfter` | `2` | 0 to 10 identical named failures before the advisor is suggested, `0` is off |
+| `circuitAfter` | `3` | 0 to 10 rounds with the same named failure before the advisor is suggested, `0` is off |
 | `compress` | `on` | `on`, `off`: shorten long reports passed between workers |
 | `oss.enabled` | `off` | `on`, `off`: allow open-source tool hints |
 | `announce` | `on` | `on`, `off`: show the chosen model and reason |
@@ -150,7 +159,7 @@ Rules suggest a fixed tier (`light`, `standard` or `heavy`) for prompts that con
 
 1. **Estimate.** A hook scores each prompt on difficulty, reasoning, complexity, context size and risk, using keywords and size. No model is called. It is a rough guess. Questions and short replies are skipped.
 2. **Delegate.** Most tasks get no note at all and are done directly. Claude gets a short note when a task looks too hard for the session's model, or when a large job on Opus could go to Haiku. Claude can overrule it, because it reads the request and the script does not.
-3. **Guard.** A second hook checks every worker launch and file edit (see below).
+3. **Guard.** A second hook checks every worker launch, and every file edit while a worker runs (see below).
 4. **Escalate.** Each worker is told to end with `done`, `partial` or `escalate`. After `escalate`, AutoRoute tells Claude which stronger worker to start and forwards the earlier report to it. After an API error, it suggests resuming the same worker instead.
 
 | Worker | Model | Use |
@@ -176,19 +185,19 @@ Models are set by alias, so Claude Code picks the current version for your accou
 
 - **The main session keeps its model.** A plugin hook cannot switch it. AutoRoute delegates to subagents instead, which is the closest supported route.
 - **Delegation is Claude's decision.** Hooks can add context to a prompt and block tool calls, but cannot force a subagent to start. Claude usually follows the estimate, not always.
-- **A worker is not free.** It reads some 20,000 tokens or more before it starts, and the main session still plans and reads the report. `claude plugin details` estimates that the plugin itself adds about 350 tokens to every session. The savings in `/autoroute:stats` come from a fixed token table, so treat them as rough. "Cost index" is a relative unit: one Haiku token is 1, Sonnet 20, Opus 40, Fable 80. A negative number means workers cost more.
+- **A worker is not free.** It reads some 20,000 tokens or more before it starts, and the main session still plans and reads the report. `claude plugin details` estimates that the plugin itself adds about 350 tokens to every session. `/autoroute:stats` shows no savings, because Claude Code does not report enough to calculate them.
 - **Token counts are limited.** Claude Code gives hooks no usage data for background workers, and only the final request for foreground ones. `stats` says so instead of estimating. Use `/usage` for real usage.
 - **File guards cover the Edit, Write and NotebookEdit tools.** Changes made through shell commands are not detected.
-- **Estimates are rough and use English keywords.** They can be wrong, and Claude can overrule them. Longer prompts in other languages are marked as low confidence. Short ones may get no estimate; `/autoroute:route <task>` routes them anyway.
+- **Estimates are rough and use mostly English keywords.** They can be wrong, and Claude can overrule them. Longer prompts in other languages are marked as low confidence. Short ones may get no estimate; `/autoroute:route <task>` routes them anyway.
 - **Plan mode is left alone.**
-- **Needs a Claude Code that runs plugin modules.** Prompts are routed by the plugin's in-app module. On a version without them, only commands, guards and stuck detection work.
+- **Needs a Claude Code that runs plugin modules.** Prompts are routed, and file edits guarded, by the plugin's in-app module. On a version without them, only commands, launch limits and stuck detection work.
 
 ## Privacy
 
 Everything stays on your computer, in Claude Code's data folder for the plugin (`~/.claude/plugins/data/`):
 
 - settings
-- how many checks failed in the current request, and a log of up to 6 failed attempts: the files changed, the command and the last failing lines of its output (each cut at 200 characters)
+- how many checks failed in the current task, and a log of up to 6 failed attempts: the files changed, the command and the last failing lines of its output (each cut at 200 characters)
 - a run log with task names, models, times and results, but no prompts; it stays until you run `/autoroute:stats reset confirm`, and old entries are dropped once it grows past several megabytes
 - session records with worker reports, which can quote your code, and the paths of files workers edited; these are removed after about 7 days, when a new session starts
 - the latest internal error, in `last-error.txt`

@@ -4,6 +4,7 @@ import * as router from './router.mjs';
 import { Session, prune } from './state.mjs';
 
 const SHELL = /^(Bash|PowerShell)$/;
+const EDIT = /^(Edit|Write|NotebookEdit)$/;
 
 /** Takes one hook event and returns the JSON to print, or null for no output. */
 export function handle(input, dir) {
@@ -34,9 +35,10 @@ export function handle(input, dir) {
       return text && { decision: 'block', reason: text, hookSpecificOutput: { hookEventName: 'UserPromptExpansion', suppressOriginalPrompt: true } };
     }
     case 'PreToolUse':
-      return input.tool_name === 'Agent' ? router.onAgentCall(input, session, config()) : router.onEdit(input, session, config());
+      return input.tool_name === 'Agent' ? router.onAgentCall(input, session, config()) : router.onEdit(input, session);
     case 'PostToolUse':
       if (SHELL.test(input.tool_name)) return router.onCommand(input, session, config());
+      if (EDIT.test(input.tool_name)) return router.onEdited(input, session, config());
       return input.tool_name === 'SubagentHandback' ? router.onHandback(input, session) : router.onAgentResult(input, session, config());
     case 'PostToolUseFailure':
       if (SHELL.test(input.tool_name)) return router.onCommand(input, session, config());

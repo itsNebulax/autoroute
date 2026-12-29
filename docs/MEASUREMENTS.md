@@ -14,6 +14,20 @@ Measured on 22 December 2026 with Claude Code 2.1.345 on Windows, using `claude 
 | Tools | A command line version of 8 functions, with tests | Same |
 | Hard | Find and fix the race conditions in a connection pool | 4 hidden tests |
 
+## Version 2.1.0
+
+Measured on 29 December 2026 the same way as 2.0.0, two runs per task, in a Haiku session with AutoRoute. A cut-off run reports no cost.
+
+| Task | Haiku + 2.1.0 |
+| --- | --- |
+| Ordinary (rename, typo) | 2 of 2 pass, $0.004 |
+| Formula "parity" | 2 of 2 pass, $0.022 and $0.020 |
+| Formula "mixed" | 1 of 2 pass: $0.10, one cut off |
+| Formula "hard" | 0 of 2: $0.045 (gave up), one cut off |
+
+- **AutoRoute never stepped in: no hint, no advisor, no worker.** Its stuck detection now counts script runs only when they print the same output, and these searches print something new each time. Replaying the recorded sessions, 2.0.0 would have given a hint at the 10th command in three of the four "mixed" and "hard" runs.
+- Fixed after these runs: script runs that change nothing now count again when the message asked to fix or pass something. Replaying the same sessions, the fixed version gives the hint where 2.0.0 did. Not measured with new runs.
+
 ## Version 2.0.0
 
 Measured on 28 December 2026 with `node bench/run.mjs`, Claude Code 2.1.345, other plugins off. Too few runs to be more than a hint. Runs are cut off after 10 minutes; a cut-off run reports no cost.

@@ -22,7 +22,7 @@ This is normal. AutoRoute answers its commands in a hook, which uses no tokens, 
 
 ### It suggests Opus too early or too late
 
-Run `/autoroute:config set stuckAfter <number>`. Higher is more patient, `0` turns it off. It only recognises common test, build and lint tools. If your check prints its result in an unusual way, a failure is noticed only when the command itself returns an error.
+Run `/autoroute:config set stuckAfter <number>`. Higher is more patient, `0` turns it off. `circuitAfter` does the same for one failure that keeps coming back (3 by default). Settings saved by an earlier version keep the old value of 2: `/autoroute:config set circuitAfter 3` changes it. It only recognises common test, build and lint tools. If your check prints its result in an unusual way, a failure is noticed only when the command itself returns an error.
 
 ### The wrong model is chosen
 

@@ -144,6 +144,7 @@ describe('hooks', { concurrency: 4 }, () => {
     const s = sandbox(t);
     await s.command('config', 'set maxEscalations 1');
     await s.run('haiku-worker', '[autoroute task=bug]\nfix', 'a1', 'Tried X, saw Y.\nAUTOROUTE_STATUS: escalate - unclear cause');
+    await s.hook('PostModelSwitch', { to_model: 'claude-haiku-5-5' });
     const hint = s.ctx(await s.prompt('<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<result>AUTOROUTE_STATUS: escalate - unclear cause</result></task-notification>'));
     assert.match(hint, /Next worker: autoroute:sonnet-worker, with from=a1/);
 
@@ -372,7 +373,7 @@ describe('hooks', { concurrency: 4 }, () => {
 
   test('the session model is learned from an edit', async (t) => {
     const s = sandbox(t);
-    await s.hook('PreToolUse', { tool_name: 'Edit', model: 'claude-opus-5-5', tool_input: { file_path: 'x.js' } });
+    await s.hook('PostToolUse', { tool_name: 'Edit', model: 'claude-opus-5-5', tool_input: { file_path: 'x.js' } });
     assert.equal((await s.prompt('fix the race condition in save()')).out, '');
   });
 
@@ -391,7 +392,7 @@ describe('hooks', { concurrency: 4 }, () => {
 
   const model = 'claude-haiku-5-5';
   const session = (s, m = model) => ({
-    edit: (file_path = 'a.js') => s.hook('PreToolUse', { tool_name: 'Edit', model: m, tool_input: { file_path } }),
+    edit: (file_path = 'a.js') => s.hook('PostToolUse', { tool_name: 'Edit', model: m, tool_input: { file_path } }),
     // Piped output: the command itself succeeds although tests failed.
     check: async (stdout, command = 'npm test 2>&1 | tail -20') => s.ctx(await s.hook('PostToolUse', { tool_name: 'Bash', model: m, tool_input: { command }, tool_response: { stdout, stderr: '' } })),
   });

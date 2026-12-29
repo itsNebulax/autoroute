@@ -4,7 +4,7 @@ import { sandbox } from './helpers.mjs';
 
 const model = 'claude-haiku-5-5';
 const session = (s) => ({
-  edit: (file_path = 'a.js', extra = {}) => s.hook('PreToolUse', { tool_name: 'Edit', model, tool_input: { file_path }, ...extra }),
+  edit: (file_path = 'a.js', extra = {}) => s.hook('PostToolUse', { tool_name: 'Edit', model, tool_input: { file_path }, ...extra }),
   check: async (stdout, command = 'npm test 2>&1 | tail -20', extra = {}) => s.ctx(await s.hook('PostToolUse', { tool_name: 'Bash', model, tool_input: { command }, tool_response: { stdout, stderr: '' }, ...extra })),
 });
 const stuck = async ({ edit, check }, out = 'ℹ fail 2', rounds = 4, command) => {
@@ -35,8 +35,8 @@ describe('unstuck', () => {
 
   test('an advisor that cannot settle it hands over to the Opus worker', async (t) => {
     const s = sandbox(t);
-    await s.hook('PostModelSwitch', { to_model: model });
     await s.run('opus-advisor', 'why?', 'adv', 'Not clear.\nAUTOROUTE_STATUS: escalate - needs running code');
+    await s.hook('PostModelSwitch', { to_model: model });
     const next = await s.prompt('<task-notification><task-id>adv</task-id><status>completed</status>AUTOROUTE_STATUS: escalate - needs running code</task-notification>');
     assert.match(s.ctx(next), /autoroute:opus-worker.*from=adv/);
     const call = await s.call('opus-worker', '[autoroute task=fix from=adv]\nfix');
@@ -57,7 +57,16 @@ describe('unstuck', () => {
 
   test('a count alone does not trip the breaker, a repeated error does', async (t) => {
     assert.equal(await stuck(session(sandbox(t)), '1 failed', 3), '');
-    assert.match(await stuck(session(sandbox(t)), "TypeError: x is not a function\n1 failed", 2), /same check output/);
+    assert.equal(await stuck(session(sandbox(t)), "TypeError: x is not a function\n1 failed", 2), '', 'twice can be a planned change in progress');
+    assert.match(await stuck(session(sandbox(t)), "TypeError: x is not a function\n1 failed", 3), /same check output.* 3 rounds/);
+  });
+
+  test('a taken port or a dead network does not trip the breaker', async (t) => {
+    for (const line of ['Error: listen EADDRINUSE: address already in use :::3000', 'Error: connect ECONNREFUSED 127.0.0.1:5432']) assert.equal(await stuck(session(sandbox(t)), `${line}\n1 failed`, 3), '', line);
+  });
+
+  test('an error a successful command only printed is no failure', async (t) => {
+    for (const command of ['npm run build', 'python app.py']) assert.equal(await stuck(session(sandbox(t)), 'Error: cache is cold: rebuilding\n3 errors ignored', 5, command), '', command);
   });
 
   test('a stuck cheap worker is told to escalate', async (t) => {
@@ -95,7 +104,7 @@ describe('unstuck', () => {
   });
 
   test('a crashing script counts as a failed check', async (t) => {
-    assert.match(await stuck(session(sandbox(t)), 'Traceback (most recent call last):\n  boom', 4, 'python app.py'), /opus-advisor/);
+    assert.match(await stuck(session(sandbox(t)), 'Traceback (most recent call last):\n  boom', 4, 'python app.py | tail'), /opus-advisor/);
   });
 });
 

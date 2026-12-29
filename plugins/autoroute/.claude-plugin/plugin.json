@@ -1,7 +1,7 @@
 {
   "name": "autoroute",
   "displayName": "AutoRoute",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Run Claude Code on a cheaper model without getting stuck: a stuck session asks a read-only Opus advisor first, and an Opus worker takes over only if that fails.",
   "author": {
     "name": "Nebulax"

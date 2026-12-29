@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODES, OSS_PROFILES, SETTINGS, TIERS, loadConfig, saveConfig, sanitize, setKey } from './config.mjs';
-import { formatLedger, summarizeLedger } from './ledger.mjs';
 import { listProfiles } from './oss.mjs';
 import { readEvents } from './state.mjs';
 
@@ -99,8 +98,8 @@ function stats(words, dir, session) {
   if (!['all', 'session'].includes(scope)) return 'Use /autoroute:stats, /autoroute:stats session or /autoroute:stats reset';
   const events = readEvents(dir).filter((e) => scope === 'all' || e.session === session.id);
   const { all, blocked, failed } = summarize(events);
-  const ledger = summarizeLedger(events);
-  if (!all.length && !blocked.length && !failed && !events.some((e) => e.e === 'stuck' || e.e === 'circuit' || e.e === 'route')) {
+  const routes = events.filter((e) => e.e === 'route');
+  if (!all.length && !blocked.length && !failed && !routes.length && !events.some((e) => e.e === 'stuck' || e.e === 'circuit')) {
     return `No worker runs recorded ${scope === 'all' ? 'yet' : 'in this session'}.`;
   }
 
@@ -114,6 +113,7 @@ function stats(words, dir, session) {
   const tokens = all.filter((a) => Number.isFinite(a.tokens));
   out.push(
     '',
+    `  Tasks seen:   ${routes.length ? `${routes.length} (${pairs(count(routes, 'tier'))})` : 'none'}`,
     `  Results:      ${pairs(count(all.map((a) => ({ s: a.status ?? 'no stop seen' })), 's')) || 'none'}`,
     `  Escalations:  ${all.filter((a) => a.from).length}`,
     `  Resumed runs: ${all.reduce((n, a) => n + Math.max(0, a.runs - 1), 0)}`,
@@ -129,8 +129,6 @@ function stats(words, dir, session) {
     '',
     'Times are wall-clock. For real usage, run /usage.',
   );
-  const savings = formatLedger(ledger, scope);
-  if (savings) out.push('', savings);
   return out.join('\n');
 }
 const modelOf = (a) => a.model ?? a.resolved ?? a.alias ?? 'unknown';
