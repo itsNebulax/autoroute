@@ -2,7 +2,7 @@
 name: opus-worker
 description: Hard or visual work that needs deep reasoning.
 model: opus
-tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, mcp__blender, mcp__Roblox_Studio
+tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, WebFetch, WebSearch, mcp__blender, mcp__Roblox_Studio
 maxTurns: 200
 color: purple
 ---

@@ -12,28 +12,42 @@ const last = atom({ plugin: 'autoroute', key: 'last' } as const, '')
 const MODELS = { light: 'haiku', standard: 'sonnet', heavy: 'opus' }
 const title = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
-// The same file the /autoroute commands write. Its folder name depends on how the plugin was installed.
-async function configFile($: EngineInterface) {
+// The data folder of this install, named by Claude Code after the plugin and where it came from.
+let found: string | null = null // this install's folder, once its mark is seen
+
+async function dataDir($: EngineInterface) {
+  if (found) return found
   const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
   const data = `${(await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${home}/.claude`}/plugins/data`
-  const installed = `${data}/autoroute-itsNebulax/config.json`
-  return (await $.fs.exists(installed)) ? installed : `${data}/autoroute-inline/config.json`
+  const names = (await $.fs.list(data).catch(() => [])).map(d => d.name).filter(n => n.startsWith('autoroute'))
+  const id = await $.session.id()
+  // the Node hooks mark their folder at session start; before that, take one that has settings
+  for (const file of [`sessions/${id}/meta/here.json`, 'config.json']) {
+    for (const name of names) {
+      if (!(await $.fs.exists(`${data}/${name}/${file}`))) continue
+      // only the session mark is certain enough to remember
+      if (file.startsWith('sessions/')) found = `${data}/${name}`
+      return `${data}/${name}`
+    }
+  }
+  return `${data}/${names[0] ?? 'autoroute-inline'}`
 }
 
-async function readConfig($: EngineInterface): Promise<Record<string, any>> {
+/** The settings, `{}` when there are none yet, null when the file does not parse. */
+async function readConfig($: EngineInterface): Promise<Record<string, any> | null> {
+  const file = `${await dataDir($)}/config.json`
+  if (!(await $.fs.exists(file))) return {}
   try {
-    return JSON.parse(String(await $.fs.read(await configFile($))))
+    return JSON.parse(String(await $.fs.read(file)))
   } catch {
-    return {} // no file yet: defaults
+    return null
   }
 }
 
 // Starting Node costs about 0.2 s, so only prompts that need stored state wait for it.
-async function runHook($: EngineInterface, prompt: string) {
-  const path = `${$.plugin.root}/scripts/hook.mjs`
-  const data = (await configFile($)).replace(/\/config\.json$/, '')
-  const stdin = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: await $.session.id(), cwd: await $.session.cwd(), prompt })
-  const ran = await $.process.run(['node', path], { stdin, env: { CLAUDE_PLUGIN_DATA: data } })
+async function runHook($: EngineInterface, input: object) {
+  const data = await dataDir($)
+  const ran = await $.process.run(['node', `${$.plugin.root}/scripts/hook.mjs`], { stdin: JSON.stringify(input), env: { CLAUDE_PLUGIN_DATA: data } })
   return ran.stdout ? JSON.parse(ran.stdout) : null
 }
 
@@ -43,15 +57,18 @@ async function show($: EngineInterface, raw: Record<string, any>) {
 }
 
 async function change($: EngineInterface, patch: Partial<Settings>) {
-  const raw = { ...(await readConfig($)), ...patch }
-  await $.fs.write(await configFile($), `${JSON.stringify(raw, null, 2)}\n`)
+  const old = await readConfig($)
+  // never write over a file someone is editing by hand
+  if (old === null) return $.ui.toast('AutoRoute: config.json is not valid JSON, so it was left as it is')
+  const raw = { ...old, ...patch }
+  await $.fs.write(`${await dataDir($)}/config.json`, `${JSON.stringify(raw, null, 2)}\n`)
   await show($, raw)
 }
 
 // One note per load saying the app asked for the row, so "no bar" can be told apart from "never drawn".
 async function noteDrawn($: EngineInterface, surface: string) {
   try {
-    const file = (await configFile($)).replace(/config\.json$/, 'band-seen.json')
+    const file = `${await dataDir($)}/band-seen.json`
     await $.fs.write(file, JSON.stringify({ surface, at: await $.clock.now() }))
   } catch {
     /* only a diagnostic */
@@ -69,39 +86,39 @@ async function readModel($: EngineInterface) {
 export const register: Register = on => {
   let noted = false
   let model: string | null = null // kept from the last message, so sorting never asks and waits
-  let config: Record<string, any> | null = null // read ahead, so sorting waits on nothing
   on('session.start', async ($, e, next) => {
-    config = await readConfig($)
+    const config = (await readConfig($)) ?? {}
     await show($, config)
     model = await readModel($)
     fastRoute('animate the door', config, null) // the first run of the sorter is the slow one: spend it here
     return next(e)
   })
 
-  on('prompt.submit', async ($, e, next) => {
-    const raw = config ?? (await readConfig($))
+  // The app's own prompt event: it carries the permission mode and fires for commands and worker reports too.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const below = await next(e)
+    const raw = (await readConfig($)) ?? {}
+    const text = e.prompt ?? ''
     let note: string | null = null
-    if (e.command) return next(e)
-    if (isFast(e.text, raw)) {
-      note = fastRoute(e.text, raw, model)
+    if (isFast(text, raw)) {
+      if (e.permission_mode !== 'plan') note = fastRoute(text, raw, model)
       void readModel($).then(m => (model = m)) // for the next message, in case /model changed
-      void runHook($, e.text).catch(() => {}) // bookkeeping only: nothing waits for it
+      void runHook($, e).catch(() => {}) // bookkeeping only: nothing waits for it
     } else {
-      const out = await runHook($, e.text).catch(() => null)
+      const out = await runHook($, e).catch(() => null)
       note = out?.hookSpecificOutput?.additionalContext ?? null
       if (out?.systemMessage) $.ui.toast(out.systemMessage)
     }
-    // refresh for the next message, and the row's text
-    void readConfig($).then(async fresh => { config = fresh; await show($, fresh) })
-    if (!e.text.startsWith('/')) {
-      const forced = /(?:^|\s)route:(haiku|sonnet|opus|fable|off)\b/i.exec(e.text)?.[1]?.toLowerCase() ?? (raw.pin && raw.pin !== 'none' ? raw.pin : null)
+    await show($, raw)
+    if (!/^\s*[<\/]/.test(text)) {
+      const forced = /(?:^|\s)route:(haiku|sonnet|opus|fable|off)\b/i.exec(text)?.[1]?.toLowerCase() ?? (raw.pin && raw.pin !== 'none' ? raw.pin : null)
       const rules = { light: [], standard: [], heavy: [], ...raw.rules }
-      const sorted = sortFor(e.text, { mode: raw.mode ?? 'auto', rules })
+      const sorted = raw.enabled === false || e.permission_mode === 'plan' ? null : sortFor(text, { mode: raw.mode ?? 'auto', rules })
       const models = { ...MODELS, ...raw.models }
-      const text = forced ? `${title(forced)} (your pick)` : sorted ? `${title(String(models[sorted.tier as keyof typeof MODELS]))} for ${sorted.why}` : ''
-      await update($, last, () => text)
+      const sent = forced ? `${title(forced)} (your pick)` : sorted ? `${title(String(models[sorted.tier as keyof typeof MODELS]))} for ${sorted.why}` : ''
+      await update($, last, () => sent)
     }
-    return next(note ? { ...e, context: [...(e.context ?? []), note] } : e)
+    return note ? { ...below, additionalContext: [...(below.additionalContext ?? []), note] } : below
   }).catch((_$, e, next) => next(e)) // a broken band must never swallow a message
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -110,7 +127,7 @@ export const register: Register = on => {
       await noteDrawn($, e.surface)
     }
     if (e.props.hasSurvey) return next(e)
-    const raw = await readConfig($)
+    const raw = (await readConfig($)) ?? {}
     const now = (await read($, settings)) ?? { enabled: raw.enabled !== false, pin: raw.pin ?? 'none', delegate: raw.delegate ?? 'big' }
     // Other mods share this slot: theirs stays below ours.
     const below = await next(e).catch(() => undefined)
@@ -126,10 +143,10 @@ export const register: Register = on => {
           <Button
             key={model}
             label={`${now.pin === model ? '● ' : ''}${model === 'none' ? 'Auto' : title(model)}`}
-            onPress={async () => { await change($, { pin: model, enabled: true }); config = await readConfig($) }}
+            onPress={() => change($, { pin: model, enabled: true })}
           />
         ))}
-        <Button key="power" label={now.enabled ? 'Off' : 'On'} onPress={async () => { await change($, { enabled: !now.enabled }); config = await readConfig($) }} />
+        <Button key="power" label={now.enabled ? 'Off' : 'On'} onPress={() => change($, { enabled: !now.enabled })} />
       </Box>
     )
     return below ? (

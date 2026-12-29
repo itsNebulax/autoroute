@@ -462,7 +462,7 @@ describe('hooks', { concurrency: 4 }, () => {
     const s = sandbox(t);
     await s.hook('PostModelSwitch', { to_model: model });
     for (const p of ['the login test is still failing, fix it', 'I already tried two fixes for this bug', "that didn't fix it, the button is broken again"]) {
-      assert.match(s.ctx(await s.prompt(p)), /earlier attempts.*opus-advisor now/, p);
+      assert.match(s.ctx(await s.prompt(p)), /did not work.*opus-advisor/, p);
     }
     assert.equal((await s.prompt('add a page that still works without javascript')).out, '');
   });

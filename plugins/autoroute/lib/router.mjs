@@ -1,4 +1,5 @@
 import { FAILED_BEFORE, tierHint, workerFor } from './tier.mjs';
+import path from 'node:path';
 import { classify, kindOf, parseOverride } from './classify.mjs';
 import { failingLines, fingerprint, isSpecific, noteFailure, tripped } from './circuit.mjs';
 import { TIERS } from './config.mjs';
@@ -20,6 +21,7 @@ const SYSTEM_TAG = /^<(system|task|agent|local|command|bash|teammate|cross)-/;
 const FORMAT = 'The worker prompt starts with the line [autoroute task=<short-name> files=<paths it may change> why="<few words>"], then gives the goal, paths, rules and how to check the result, without file contents. The worker explores and tests by itself, so neither is repeated here. The autoroute:route skill is only needed to split work between several workers.';
 const advisorFor = (alias) => `autoroute:${ADVISOR}${alias === 'opus' ? '' : ` with model "${alias}"`}`;
 const CONSULT = 'It only reads and returns a diagnosis, which you apply yourself. Its prompt starts with [autoroute task=<short-name> why="<few words>"] and gives the problem and how to check it; the log of failed attempts is attached automatically.';
+const RISKY = /\b(migrat\w*|upgrad\w*|drops?|delete|production|deploy\w*)\b/i;
 const START_WINDOW = 60_000;
 const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook output cap
 const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config|tools)\b/; // answered by handle.mjs
@@ -100,10 +102,11 @@ export function onPrompt(input, session, config) {
   }
 
   if (!chosen && !explicit && config.delegate !== 'always') {
-    const hint = worthwhile(c, typed, why, main, config, tried?.consulted);
+    const hint = worthwhile(c, typed, why, main, config, tried?.consulted, tried?.log?.length);
     const text = [hint, ...extras].filter(Boolean).join('\n');
     if (text) return context('UserPromptSubmit', compactText(text, 1800));
-    return modelTip(session, c, main, config);
+    // a cheaper model is no tip to give for work that can destroy something
+    return c.dimensions.risk || RISKY.test(typed) ? null : modelTip(session, c, main, config);
   }
 
   const lines = [
@@ -132,16 +135,17 @@ function modelTip(session, c, main, config) {
  * this session's model.
  * `main` is null until Claude Code has reported the session model.
  */
-function worthwhile(c, typed, why, main, config, consulted) {
+function worthwhile(c, typed, why, main, config, consulted, attempts) {
   const strong = config.models.heavy;
   const failedBefore = FAILED_BEFORE.test(typed.slice(0, 20_000));
   if (c.tier === 'heavy' || failedBefore) {
     if (main && RANK[main] >= RANK[strong]) return null;
     const when = main ? '' : `If this session runs on a weaker model than ${title(strong)}: `;
-    if (failedBefore && consulted) return `AutoRoute: this still does not work after a diagnosis. ${when}the user wants it handed to ${workerFor(strong)} now, told what was tried. ${FORMAT}`;
-    if (failedBefore) return `AutoRoute: earlier attempts at this did not work. ${when}the user wants a diagnosis from ${advisorFor(strong)} now, told what was tried. ${CONSULT} If the fix it gives does not work, ${workerFor(strong)} takes over.`;
+    if (failedBefore && consulted) return `AutoRoute: this still does not work after a diagnosis. ${when}hand it to ${workerFor(strong)} now and say what was tried. ${FORMAT}`;
+    if (failedBefore && attempts) return `AutoRoute: earlier attempts did not work. ${when}get a diagnosis from ${advisorFor(strong)} before another attempt. ${CONSULT}`;
+    if (failedBefore) return `AutoRoute: you were told this did not work. ${when}make one careful fix and run the check; if it still fails, get a diagnosis from ${advisorFor(strong)}. ${CONSULT}`;
     if (c.mode === 'performance') return `AutoRoute: this looks hard (${why}). ${when}the user wants the hard part handed to ${workerFor(strong)} right away. ${FORMAT}`;
-    return `AutoRoute: this looks hard (${why}). ${when}it is tried here first, because that is often enough and costs far less. If two different fixes fail or the cause stays unexplained, ${workerFor(strong)} takes over; the autoroute:route skill has the format.`;
+    return `AutoRoute: this looks hard (${why}). ${when}it is tried here first, because that is often enough and costs far less. If two different fixes fail or the cause stays unexplained, get a diagnosis from ${advisorFor(strong)}; ${workerFor(strong)} takes over only if that is not enough.`;
   }
   // From Sonnet the saving is too small to cover the worker's start-up.
   if (!c.big || (main && RANK[main] < RANK.opus)) return null;
@@ -435,7 +439,8 @@ export function onCommand(input, session, config) {
 /** The session is about to change a file: another attempt begins. */
 function beforeEdit(input, session, config) {
   const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
-  if (!file || isTestFile(file) || !watched(input, session, config)) return;
+  // relative, so a project that lives under a folder named test is not all "tests"
+  if (!file || isTestFile(path.relative(input.cwd || '.', file)) || !watched(input, session, config)) return;
   if (!overlaps(normalizePath(file, input.cwd), normalizePath('.', input.cwd))) return; // a scratch file
   const key = roundsKey(input);
   const old = { failed: 0, ...session.get('meta', key) };

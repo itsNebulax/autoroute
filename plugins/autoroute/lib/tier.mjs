@@ -6,7 +6,7 @@ const MODELS = { light: 'haiku', standard: 'sonnet', heavy: 'opus' };
 const title = (s) => s[0].toUpperCase() + s.slice(1);
 
 // The user says that it has been tried before.
-export const FAILED_BEFORE = /\b(still (broken|failing|fails|wrong|crash\w*|hangs?|happen\w*|not (work|fix)\w*|doesn'?t (work|help))|(didn'?t|did not|doesn'?t|does not) (work|help|fix (it|this|that))\b.{0,40}\b(again|either|yet)|(already )?tried (everything|two|three|several|many|multiple|it twice))\b/i;
+export const FAILED_BEFORE = /\b(still (broken|failing|fails|wrong|crash\w*|hangs?|happen\w*|not (work|fix)\w*|doesn'?t (work|help))|(didn'?t|did not|doesn'?t|does not) (work|help|fix (it|this|that))\b.{0,40}\b(again|either)|same (error|issue|problem|bug) (again|as before)|still the same (error|issue|problem|bug)|work\w*[,.!;]? (the )?same (error|issue|problem|bug)|you broke (it|this|something)|(already )?tried (everything|two|three|several|many|multiple|it twice))\b/i;
 
 /** How Claude names the worker for a model alias. Only Fable needs a model parameter. */
 export const workerFor = (alias) => `autoroute:${WORKERS[alias]}${alias === 'fable' ? ' with model "fable"' : ''}`;

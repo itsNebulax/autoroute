@@ -67,13 +67,15 @@ const LIMITS = {
 };
 
 // delegate "tier": 3D and animation go to the heavy model, when the message asks for work.
-const VISUAL = /\b(3d|render(s|ed|ing)?|animat\w*|shaders?|vfx|blender|rig(ged|ging)?)\b/;
+const VISUAL = /\b(3d|animat\w*|shaders?|vfx|blender|rig(ged|ging)?|render(s|ed|ing)? (the |a |this |my )?(3d |final )?(scene|animation|frames?|video|shot|image|model))\b/;
+// Words that make it a text or code chore, whatever it is about.
+const CHORE = /\b(typos?|readme|docs?|comments?|links?|rename|changelog)\b/;
 const DOING = /\b(make|create|build|generate|add|animate|render|model|rig|fix|change|improve|redo|replace|remake)\b/;
 const ASKS = /^\s*(what|why|how|who|which|when|where|is|are|does|do you|explain|tell me)\b/i;
 
 export function kindOf(prompt) {
   const text = withoutCode(typedText(prompt)).slice(0, SCAN_LIMIT).toLowerCase();
-  return !ASKS.test(text) && VISUAL.test(text) && DOING.test(text) ? { name: '3D or animation' } : null;
+  return !ASKS.test(text) && !CHORE.test(text) && VISUAL.test(text) && DOING.test(text) ? { name: '3D or animation' } : null;
 }
 
 /**

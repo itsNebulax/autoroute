@@ -8,7 +8,8 @@ Please do not open a public issue for a security problem. Use **Report a vulnera
 
 Claude Code plugins run on your computer with your permissions, so it is worth knowing what this one does. Its hook script:
 
-- makes no network requests and starts no other programs
+- makes no network requests; the only program started is `node` running the plugin's own `scripts/hook.mjs`, by the in-app module for each prompt
+- the in-app module reads each prompt, and reads and (from the buttons) writes AutoRoute's `config.json`
 - has no dependencies, so no third-party package can be tampered with
 - never approves a permission prompt; it can only refuse a call or add information
 - writes only to its own Claude Code data folder

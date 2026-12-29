@@ -12,6 +12,8 @@ export function handle(input, dir) {
   switch (input.hook_event_name) {
     case 'SessionStart':
       if (input.source === 'startup') prune(dir);
+      // the in-app part finds this install's data folder by this mark
+      session.put('meta', 'here', { ts: Date.now() });
       // Workers do not outlive the process they ran in.
       if (input.source === 'resume') for (const kind of ['active', 'pending', 'claims']) for (const r of session.list(kind)) session.drop(kind, r.key);
       if (input.model) session.put('meta', 'main', { ts: Date.now(), model: input.model });

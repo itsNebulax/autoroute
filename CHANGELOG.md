@@ -10,8 +10,11 @@
 - Optional hints for open-source tools (`/autoroute:tools`), shorter reports between workers, and estimated savings per launched worker in `stats`.
 - An AutoRoute bar above the message box shows where each message goes, with buttons to pick a model.
 - `delegate tier`: only 3D, animation, hard problems and large jobs are handed over.
-- Sorting runs inside the app (milliseconds instead of about 0.2 s). Needs a Claude Code that runs plugin modules.
-- The Sonnet and Opus workers load only file, shell, Blender and Roblox Studio tools, halving what they start with.
+- Sorting runs inside the app (usually tens of milliseconds instead of about 0.2 s). Needs a Claude Code that runs plugin modules.
+- The Sonnet and Opus workers load only file, shell, web, Blender and Roblox Studio tools, halving what they start with.
+- Fix: plan mode is respected, `/autoroute:route` routes again, command changes apply from the next message, and the bar uses the same data folder as the commands.
+- Fix: messages that only mention rendering or Blender stay; projects under a `test` folder are watched; a silent `tsc` counts as passed.
+- "It did not work" with nothing tried asks for one careful fix before any advisor; more ways of saying it are recognised. No cheap-model tip for risky work.
 - Fix: a prompt containing "author" no longer counts as a security risk.
 
 ## 1.2.0

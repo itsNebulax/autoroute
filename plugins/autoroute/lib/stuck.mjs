@@ -37,7 +37,8 @@ export function shellEdits(command, cwd = '.') {
 export const crashed = (output) => /Traceback \(most recent call last\)|^\s*(Uncaught )?\w*(Error|Exception)\b.*:/m.test(String(output ?? '').slice(-20_000));
 
 /** Writing or correcting a test is not another attempt at the fix. */
-export const isTestFile = (file) => /(^|[\\/._-])(tests?|specs?|__tests__)([\\/._-]|$)/i.test(String(file ?? ''));
+export const isTestFile = (file) =>
+  /(^|[\\/])(tests?|specs?|__tests__)[\\/]|[._-](test|spec)\.\w+$|(^|[\\/])test_[^\\/]*\.py$/i.test(String(file ?? ''));
 
 /** true: a check failed, false: it passed, null: not a check, or no way to tell. */
 export function checkFailed(command, output, errored) {
@@ -47,5 +48,7 @@ export function checkFailed(command, output, errored) {
   if (errored) return true;
   const text = String(output ?? '').slice(-20_000);
   if (FAILED.some((re) => re.test(text))) return true;
+  // A check that succeeds without a word, such as `tsc --noEmit`, passed. Behind a pipe, silence proves nothing.
+  if (!text.trim() && !String(command).includes('|')) return false;
   return PASSED.some((re) => re.test(text)) ? false : null;
 }

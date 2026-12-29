@@ -2,7 +2,7 @@
 name: sonnet-worker
 description: Large programming jobs.
 model: sonnet
-tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, mcp__blender, mcp__Roblox_Studio
+tools: Read, Edit, Write, NotebookEdit, Glob, Grep, Bash, PowerShell, WebFetch, WebSearch, mcp__blender, mcp__Roblox_Studio
 maxTurns: 100
 color: blue
 ---

@@ -13,8 +13,19 @@ AutoRoute → Haiku (haiku-worker): lib-hardening · repetitive work across 8 mo
 - **Conflict guards.** Two workers cannot use the edit tools on the same file at once, and the number of workers is limited.
 - **You decide.** Add `route:opus` to a prompt to pick a worker's model, or `route:off` to skip routing.
 - **Light.** Prompts are judged by a script on your computer, without calling a model.
+- **A bar instead of commands.** A row above the message box shows where each message goes, with buttons to force a model or turn AutoRoute off.
 
 Claude makes the final decision to delegate, and AutoRoute cannot change your session's model for you. See [Limitations](#limitations).
+
+## New in 2.0.0
+
+- **A diagnosis before a takeover.** A stuck session first asks a read-only Opus advisor, with a log of what already failed.
+- **Cheap workers are watched too**, and shell edits and crashing scripts count as attempts.
+- **`delegate tier`** hands over only 3D, animation, hard problems and large jobs: `/autoroute:config set delegate tier`.
+- **Faster sorting.** It runs inside Claude Code: in five first-message runs AutoRoute held a plain message for 12 to 98 ms, against about 200 ms to start Node.
+- **Smaller workers.** The Sonnet and Opus workers load a short tool list, which about halved what they start with (31,000 to 15,000 tokens, measured before web search was added back). They have no access to your skills, and of MCP servers only Blender and Roblox Studio.
+
+In a few runs on 28 December 2026, a Haiku session with 2.0.0 passed a task that Haiku alone failed, at $0.09 and $0.20 against $0.28 for Opus. It took longer, one run was cut off, and no setup solved the hardest task. [Measurements](docs/MEASUREMENTS.md#version-200) has the table.
 
 ## Pick your session's model first
 
@@ -92,7 +103,7 @@ These choose the suggested worker. They do not change your session's own model.
 - To skip routing for one prompt, add `route:off`.
 - For all routed prompts, run `/autoroute:config set pin opus`. Undo it with `/autoroute:config set pin none`.
 
-Questions, short replies, plan mode and other slash commands are not routed, even with a pin.
+Questions, short replies, plan mode and other slash commands are not routed, even with a pin. Writing `route:opus` (or another `route:`) in a prompt does route it, question or not.
 
 ## Modes
 
@@ -165,11 +176,12 @@ Models are set by alias, so Claude Code picks the current version for your accou
 
 - **The main session keeps its model.** A plugin hook cannot switch it. AutoRoute delegates to subagents instead, which is the closest supported route.
 - **Delegation is Claude's decision.** Hooks can add context to a prompt and block tool calls, but cannot force a subagent to start. Claude usually follows the estimate, not always.
-- **A worker is not free.** It reads some 20,000 tokens or more before it starts, and the main session still plans and reads the report. `claude plugin details` estimates that the plugin itself adds about 350 tokens to every session. AutoRoute does not calculate savings for you.
+- **A worker is not free.** It reads some 20,000 tokens or more before it starts, and the main session still plans and reads the report. `claude plugin details` estimates that the plugin itself adds about 350 tokens to every session. The savings in `/autoroute:stats` come from a fixed token table, so treat them as rough. "Cost index" is a relative unit: one Haiku token is 1, Sonnet 20, Opus 40, Fable 80. A negative number means workers cost more.
 - **Token counts are limited.** Claude Code gives hooks no usage data for background workers, and only the final request for foreground ones. `stats` says so instead of estimating. Use `/usage` for real usage.
 - **File guards cover the Edit, Write and NotebookEdit tools.** Changes made through shell commands are not detected.
 - **Estimates are rough and use English keywords.** They can be wrong, and Claude can overrule them. Longer prompts in other languages are marked as low confidence. Short ones may get no estimate; `/autoroute:route <task>` routes them anyway.
 - **Plan mode is left alone.**
+- **Needs a Claude Code that runs plugin modules.** Prompts are routed by the plugin's in-app module. On a version without them, only commands, guards and stuck detection work.
 
 ## Privacy
 
@@ -185,7 +197,7 @@ Uninstalling the plugin deletes the folder by default.
 
 ## Security
 
-The hook script makes no network requests, starts no other programs, has no dependencies and never approves permission prompts. [SECURITY.md](SECURITY.md) lists what it does, what it cannot protect against, and how to report a problem privately.
+The hook script makes no network requests, starts no other programs and has no dependencies. It never approves permission prompts. The in-app module starts that script with `node`.
 
 ## Development
 

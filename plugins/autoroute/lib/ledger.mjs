@@ -88,7 +88,7 @@ export function formatLedger(summary, scope = 'all') {
     `  Without workers:  ${summary.baseline.toLocaleString('en-US')} tokens`,
     `  With workers:     ${summary.estimated.toLocaleString('en-US')} tokens`,
     `  Tokens saved:     ${summary.saved.toLocaleString('en-US')} (${pct}%, negative means workers cost more)`,
-    `  Cost index saved: ${summary.savedCost.toLocaleString('en-US')}`,
+    `  Cost index saved: ${summary.savedCost.toLocaleString('en-US')} (relative units: 1 = one Haiku token)`,
     `  Escalation rate:  ${summary.launches ? `${Math.round(summary.escalationRate * 100)}% (${summary.escalations}/${summary.launches})` : 'no workers yet'}`,
     `  Circuit trips:    ${summary.circuits}`,
     `  OSS delegations:  ${summary.oss}`,
