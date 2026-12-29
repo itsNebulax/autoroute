@@ -1,7 +1,7 @@
 // The part of delegate "tier" that needs no files, so it can run inside the app without starting Node.
-import { LIMITS, classify, kindOf, parseOverride } from './classify.mjs';
+import { classify, kindOf, parseOverride } from './classify.mjs';
 import { sanitize } from './settings.mjs';
-import { typedText } from './text.mjs';
+import { ends, typedText } from './text.mjs';
 
 export { sanitize };
 
@@ -58,7 +58,7 @@ export const workerFor = (alias) => `autoroute:${WORKERS[alias]}${alias === 'fab
 export const goesLight = (c, models, main) => c.big && !c.risky && !c.judged && !c.ui && (!main || (RANK[main] >= RANK.opus && RANK[main] > RANK[models.light]));
 
 /** A worker for a pinned model costs more than it saves when the model is cheaper or the job is light, unless the job is large. */
-export const pinStays = (c, pin, main, delegate) => Boolean(main) && (RANK[pin] < RANK[main] || c.tier === 'light') && !c.big && delegate !== 'always';
+export const pinStays = (c, pin, main, delegate) => (RANK[pin] < RANK[main] || c.tier === 'light') && !c.big && delegate !== 'always';
 
 /**
  * The note that hands a message over, or null when it is best done where it is. A worker
@@ -111,6 +111,5 @@ export function fastRoute(prompt, raw, main, planning = false) {
   if (pick && pinStays(c, pick, main, config.delegate)) return { wait: false, note: null, task };
   if (pick || config.delegate === 'always') return { wait: task, note: null, task };
   if (config.delegate === 'tier') return { wait: false, note: task ? tierHint(c, kind, config.models, main) : null, task };
-  // Earlier escalations are stored state and can lower the limit to that of performance mode.
-  return { wait: task && (c.tier === 'heavy' || c.big || c.score >= LIMITS.performance.heavy), note: null, task };
+  return { wait: task && (c.tier === 'heavy' || c.big), note: null, task };
 }

@@ -35,7 +35,8 @@ async function dataDir($: EngineInterface) {
 async function readConfig($: EngineInterface): Promise<Record<string, any> | null> {
   const file = `${await dataDir($)}/config.json`
   try {
-    return JSON.parse(String(await $.fs.read(file)))
+    // some editors start a file with a byte order mark, which JSON.parse rejects
+    return JSON.parse(String(await $.fs.read(file)).replace(/^\u{FEFF}/u, ''))
   } catch {
     return (await $.fs.exists(file)) ? null : {}
   }
@@ -99,11 +100,9 @@ async function readModel($: EngineInterface) {
 
 export const register: Register = on => {
   let noted = false
-  let model: string | null = null // kept from the last message, so sorting never asks and waits
   on('session.start', async ($, e, next) => {
     const config = (await readConfig($)) ?? {}
     await show($, config)
-    model = await readModel($)
     fastRoute('animate the door', config, null) // the first run of the sorter is the slow one: spend it here
     return next(e)
   })
@@ -111,18 +110,16 @@ export const register: Register = on => {
   // The app's own prompt event: it carries the permission mode and fires for commands and worker reports too.
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const below = await next(e)
-    const raw = (await readConfig($)) ?? {}
+    // a background command reporting back: with no worker ever started, Node has nothing to say or record
+    if (e.prompt?.trimStart().startsWith('<task-notification>') && !(await hasWorkers($))) return below
+    // the model is asked every time: after /model an older answer would sort this message wrongly
+    const [config, model] = await Promise.all([readConfig($), readModel($)])
+    const raw = config ?? {}
     const fast = fastRoute(e.prompt ?? '', raw, model, e.permission_mode === 'plan')
     const ran = runHook($, e).catch(() => null) // bookkeeping only, unless its note is needed
     const note = fast.wait || (fast.note && (await hasWorkers($))) ? ((await ran) ?? fast.note) : fast.note
     await show($, raw)
-    // /model may have changed: the row and the next message use the new one, and nothing waits for it
-    void readModel($)
-      .then(m => {
-        model = m
-        return fast.task === null ? undefined : update($, last, () => (fast.task ? whoDoes(note, m) : ''))
-      })
-      .catch(() => {})
+    if (fast.task !== null) await update($, last, () => (fast.task ? whoDoes(note, model) : '')).catch(() => {})
     return note ? { ...below, additionalContext: [...(below.additionalContext ?? []), note] } : below
   }).catch((_$, e, next) => next(e)) // a broken band must never swallow a message
 

@@ -14,6 +14,27 @@ Measured on 22 December 2026 with Claude Code 2.1.345 on Windows, using `claude 
 | Tools | A command line version of 8 functions, with tests | Same |
 | Hard | Find and fix the race conditions in a connection pool | 4 hidden tests |
 
+## Version 2.2.0 against 2.1.0 and no plugin
+
+Measured on 29 December 2026 with `node bench/run.mjs` (54 runs, other plugins off, default settings). Cost is the mean of the runs that finished; a run cut off after 10 minutes has no cost.
+
+| Task, session model | No plugin | 2.1.0 | 2.2.0 |
+| --- | --- | --- | --- |
+| Large (8 modules), Opus | 3 of 3, $0.204 | 3 of 3, $0.145 | 3 of 3, $0.142 |
+| Ordinary (rename, typo), Haiku | 5 of 5, $0.004 | 5 of 5, $0.004 | 5 of 5, $0.004 |
+| Formula "parity", Haiku | 5 of 5, $0.028 | 5 of 5, $0.062 | 5 of 5, $0.059 |
+| Formula "mixed", Haiku | 0 of 3, all cut off | 1 of 3, two cut off; $0.35 is the one finished run | 2 of 3; $0.28 is the mean of all three, one failed |
+
+Opus alone, two runs each: ordinary $0.087, parity $0.171, mixed $0.476 (1 of 2 pass).
+
+- Large work handed from Opus to Haiku cost about 30% less than Opus alone, and took about 20 seconds longer.
+- On "parity", which Haiku solves alone, AutoRoute **about doubled the cost**: it asked the Opus advisor in 3 of 5 runs.
+- On "mixed", which Haiku alone did not finish, the plugin made some runs pass. Three runs are too few to rank 2.1.0 and 2.2.0.
+- We replayed the recorded sessions with higher limits for repeated script runs. Every limit that stopped the early advisor calls on "parity" also missed most of the stuck sessions, so the limit is unchanged.
+- All runs used the default `delegate` setting (`big`). The cost of `delegate tier` was not measured.
+- Times may be off: a search script left by one run kept using the processor during later runs, and scripts in the shared temporary folder could be seen by later runs.
+- Routing was not measured by these runs. On 200 labelled messages that the 2.2.0 changes never saw, 2.2.0 sorted 125 as expected and 2.1.0 124.
+
 ## Version 2.1.0
 
 Measured on 29 December 2026 the same way as 2.0.0, two runs per task, in a Haiku session with AutoRoute. A cut-off run reports no cost.

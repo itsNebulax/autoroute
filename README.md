@@ -17,6 +17,13 @@ AutoRoute → Haiku (haiku-worker): lib-hardening · repetitive work across 8 mo
 
 Claude makes the final decision to delegate, and AutoRoute cannot change your session's model for you. See [Limitations](#limitations).
 
+## New in 2.2.0
+
+- **Sorting fixes with `delegate tier`.** Making an explosion, a cutscene or a walk cycle goes to Opus. "Do not touch X" is no longer read as work on X. When it is unsure, the message stays in your session.
+- **Stuck detection covers more.** It also works when Claude Code does not report the session's model, and script runs stopped by the shell timeout count.
+
+**2.2.0 costs about the same as 2.1.0.** In our runs, large work handed from Opus to Haiku cost about 30% less than Opus alone. A task Haiku could solve alone cost about twice as much with AutoRoute, because it asked the Opus advisor ([details](docs/MEASUREMENTS.md#version-220-against-210-and-no-plugin)). Sorting was no more accurate than 2.1.0 on messages the changes had not seen. The [changelog](CHANGELOG.md) lists all changes.
+
 ## New in 2.1.0
 
 - **Better stuck detection.** Successful checks of more tools clear the count, more failures hidden by `| tail` are noticed, and an old failure or a passing build no longer confuses it.
@@ -59,11 +66,11 @@ This is a small test, mostly one run per number, on easy to moderately hard task
 
 ## When does it call a stronger model?
 
-In a session on Haiku or Sonnet, AutoRoute suggests the stronger model when:
+In a session on Haiku or Sonnet, AutoRoute suggests the stronger model when one of these happens. If Claude Code does not report the session's model, the suggestion says that it is only for a weaker model than Opus.
 
 - the tests, build or lint still fail after 4 rounds of changes to the code without progress (fewer failures, more passing tests or a new error starts the count again). A failure that was there before any edit does not count, unless you asked to fix something
 - the same named failure comes back after 3 rounds of changes. A taken port or a network error does not count here
-- 9 script runs in a row with no edit in between, printing the same output, or any output when you asked to fix or pass something
+- 9 script runs in a row with no edit in between, printing the same output, or any output when you asked to fix or pass something. Runs stopped by the shell timeout count too
 - you say that earlier attempts did not work, for example "it's still broken"
 
 It reads the output of the checks, so it also notices failures that a command such as `npm test | tail` hides. The summary line of the test runner decides, not words in test names or logs. Changes to test files do not count as attempts. This runs in the background and adds no waiting. What was tried is remembered until a check passes (for failing tests, a test run) or you start a new task, so "continue" does not start over. The suggestion comes at most once per message, or again after a check has passed, and Claude decides.
@@ -139,7 +146,7 @@ Change a setting with `/autoroute:config set <key> <value>`.
 | `maxParallel` | `4` | 1 to 16 workers at once |
 | `maxEscalations` | `2` | 0 to 3 per task |
 | `maxAgentsPerPrompt` | `12` | 1 to 50 |
-| `delegate` | `big` | `big`: workers only when they pay off. `tier`: 3D, animation and hard problems go to Opus unless your session is already as strong, large interface or gameplay jobs from a Haiku session to Sonnet, and other large jobs from an Opus or Fable session to Haiku; everything else stays, small visual edits too, because a worker costs more than doing it. `always`: a worker for every task, which usually costs more |
+| `delegate` | `big` | `big`: workers only when they pay off. `tier`: 3D, animation, visual effects and hard problems go to Opus unless your session is already as strong, large interface or gameplay jobs across many files from a Haiku session to Sonnet, and other large jobs from an Opus or Fable session to Haiku; everything else stays, small visual edits too, because a worker costs more than doing it. `always`: a worker for every task, which usually costs more |
 | `stuckAfter` | `4` | 0 to 20 failed rounds before a stronger model is suggested, `0` is off |
 | `circuitAfter` | `3` | 0 to 10 rounds with the same named failure before the advisor is suggested, `0` is off |
 | `compress` | `on` | `on`, `off`: shorten long reports passed between workers |

@@ -28,10 +28,10 @@ export function writeAtomic(file, text) {
   }
 }
 
-/** File text, or null when the file does not exist. */
+/** File text without a byte order mark, or null when the file does not exist. */
 export function readText(file) {
   try {
-    return retry(() => fs.readFileSync(file, 'utf8'));
+    return retry(() => fs.readFileSync(file, 'utf8')).replace(/^\u{FEFF}/u, '');
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     throw err;

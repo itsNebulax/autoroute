@@ -24,6 +24,7 @@ export const stripHeader = (prompt = '') => prompt.replace(/^\s*\[autoroute\b(?:
 
 export function normalizePath(file, cwd, platform = process.platform) {
   const p = platform === 'win32' ? path.win32 : path.posix;
+  if (platform === 'win32') file = file.replace(/^\/([a-z])(?=\/|$)/i, '$1:/'); // Git Bash writes C:\ as /c/
   // A glob covers everything below the folder before its first wildcard.
   const wild = file.search(/[*?{]/);
   const base = wild < 0 ? file : file.slice(0, Math.max(file.lastIndexOf('/', wild), file.lastIndexOf('\\', wild), 0)) || '.';

@@ -161,6 +161,10 @@ export function prune(dir, now = Date.now()) {
         return 0;
       }
     });
-    if (now - Math.max(...times) > SESSION_TTL) fs.rmSync(target, { recursive: true, force: true });
+    try {
+      if (now - Math.max(...times) > SESSION_TTL) fs.rmSync(target, { recursive: true, force: true });
+    } catch {
+      /* another session start is deleting it too */
+    }
   }
 }

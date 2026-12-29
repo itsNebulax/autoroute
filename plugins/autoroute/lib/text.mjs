@@ -34,7 +34,7 @@ function withoutLogs(text) {
   for (const line of lines) {
     if (!line.trim()) close();
     out.push(line);
-    if (!LOG_LINE.test(line.slice(0, 300))) continue;
+    if (line.length < 6 || !LOG_LINE.test(line.slice(0, 300))) continue;
     if (!found++) first = out.length - 1;
     last = out.length;
   }
@@ -42,10 +42,14 @@ function withoutLogs(text) {
   return out.join('\n');
 }
 
+/** Remembers the last answer: sorting asks for the same message several times. */
+const once = (f, key, value) => (text) => (text === key ? value : (value = f((key = text))));
 /** Removes pasted text, logs and editor context, leaving what the user typed. */
-export const typedText = (prompt) => withoutLogs(cut(cut(prompt, '<pasted_content', '</pasted_content', '>'), '<ide_', '</ide_', '>'));
+export const typedText = once((prompt) => withoutLogs(cut(cut(prompt, '<pasted_content', '</pasted_content', '>'), '<ide_', '</ide_', '>')));
 
-export const withoutCode = (text) => cut(text, '```', '```', '```').split('```')[0];
+const SCAN_LIMIT = 3_000; // sorting has to stay under 1 ms, and a long message says what it wants at its start or its end
+export const ends = (text) => (text.length > SCAN_LIMIT ? `${text.slice(0, SCAN_LIMIT / 2)}\n${text.slice(-SCAN_LIMIT / 2)}` : text);
+export const withoutCode = once((text) => cut(text, '```', '```', '```').split('```')[0]);
 
 /** One plain line: no terminal control codes, no invisible or text-reversing characters. */
 export const plain = (s) => String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();

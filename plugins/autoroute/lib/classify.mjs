@@ -1,5 +1,5 @@
 // Deterministic classifier: no model call, no network, a few milliseconds.
-import { typedText, withoutCode } from './text.mjs';
+import { ends, typedText, withoutCode } from './text.mjs';
 
 const LIGHT = [
   ['rename', /\brenam(e|ing)\b/],
@@ -69,8 +69,10 @@ const CLEARLY_SMALL = ['rename', 'typo', 'formatting', 'small docs', 'file opera
 
 // Work that can destroy something, whatever its size: not for a cheaper model.
 const RISKY = /\b(migrat\w*|upgrad\w*|drops?|delete|production|deploy\w*|lösch\w*|migrier\w*|produktion\w*|supprim\w*)\b/;
+const DANGER = new RegExp([...RISK.map(([, re]) => re), RISKY].map((re) => re.source).join('|')); // one look at a long message
 // "Do not touch production" is a limit, not the job. "Don't forget to delete" is the job.
-const FORBIDDEN = /\b(?:do not|don['’]?t|never|without) (?:delet|drop|remov|touch|chang|modif|edit|alter|migrat|upgrad|deploy|break)\w*(?:(?! (?:and|but|then|until|unless|except|before|without) )[^.,;:!?\n])*/g;
+// It ends where the request starts: "without touching the api add tests".
+const FORBIDDEN = /\b(?:do not|don['’]?t|never|without) (?:delet|drop|remov|touch|chang|modif|edit|alter|migrat|upgrad|deploy|break)\w*(?:(?! (?:and|but|then|until|unless|except|before|without) |(?<!\b(?:the|an?|any|all|our|my|your|this|that|or|nor|to|how|we|i)) (?:just|please|add|make|create|build|animate|fix|write|implement|convert|delete|remove|drop|deploy|migrate) )[^.,;:!?\n])*/g;
 
 // Work repeated over many files. This is where a worker earns back its start-up cost.
 // It counts only when every place needs its own work: when in doubt the session does it, which costs nothing extra.
@@ -79,14 +81,20 @@ const UNIT = '(?:files?|modul(?:es?|en?)?|components?|komponenten?|composants?|p
   'functions? (?:in|across|under) (?:the )?(?:src|lib|codebase|project|repo|(?:[\\w-]+/)+[\\w-]*)(?![\\w/-]|\\.\\w))';
 const ONE_FILE = ' (?:in|of|inside) (?:(?:this|the|that|one) (?:[\\w-]+ )?(?:file|module|class|script)\\b|[\\w./\\\\-]+\\.\\w)';
 const each = (unit) => '(?:(?:eve?ry|each|all|across|alle[nr]?|jede[nrsm]?|chaque|tou(?:te)?s les)(?: of)?(?: the| our| my)? (?:[\\w-]+ ){0,2}?' + unit + '(?!\\w)(?!' + ONE_FILE + ')|(?:the |our |my )?(?:entire|whole) (?:codebase|project|app)\\b)';
-const COUNT = '(?:(?:the|our|my|these) )?(?<![\\w.])[1-9]\\d+ (?:[\\w-]+ ){0,2}?(?=\\w+s\\b)' + UNIT + '(?!\\w)(?!' + ONE_FILE + ')'; // ten or more
+const COUNT = '(?<!\\binto )(?:(?:the|our|my|these) )?(?<![\\w.])[1-9]\\d+ (?:[\\w-]+ ){0,2}?(?=\\w+s\\b)' + UNIT + '(?!\\w)(?!' + ONE_FILE + ')'; // ten or more
 const EACH = '(?:' + each(UNIT) + '|' + COUNT + ')';
 const TESTS = each('tests?');
 const IN = '(?:to|for|in|into|on|of|from|across|throughout|zu|für|pour|dans|à) ';
 const REWORK = '(?<![\\w-])(?:convert|refactor|migrate|document|port|improve|rewrite|restyle|redesign|style|translate|review|audit|split|konvertiere|übersetze|dokumentiere|convertis|traduis|documente) (?<!\\ban? (?:[\\w-]+ ){1,4}to [^ ]+ )';
-const CONTENT = '(?<![\\w-])(?:add|write|create|generate|implement|fix|füge|schreibe?|erstelle|ajoute[rz]?|écri[st]) [^.;\\n]{0,80}?\\b(?:tests?|validation|validierung|docs?|documentation|dokumentation|jsdoc|docstrings?|types?|typings|type hints|error handling|fehlerbehandlung|logging|errors?|bugs?|comments?|kommentare|commentaires|buttons?|dark mode)\\b';
+const CONTENT = '(?<![\\w-])(?:add|write|create|generate|implement|fix|mach|füge|schreibe?|erstelle|ajoute[rz]?|écri[st]) [^.;\\n]{0,80}?\\b(?:tests?|validation|validierung|docs?|documentation|dokumentation|jsdoc|docstrings?|types?|typings|type hints|error handling|fehlerbehandlung|logging|(?:licen[sc]e|copyright|comment|file) headers?|readmes?|errors?|bugs?|comments?|kommentare|commentaires|buttons?|dark mode)\\b';
+const NOUN = '(?:unit tests?|tests?|docs|jsdoc|docstrings?|types?|typings|type hints|validation|logging|error handling|(?:(?:licen[sc]e|copyright|comment|file) )?headers?|readmes?|(?:header )?comments?)';
 const BULK = new RegExp(
   [
+    // the same without a verb, "types for the 12 modules", and nothing after it: more words can make it a report
+    '^\\s*' + NOUN + ' (?:for|in|to|für) ' + EACH + '(?: in [^ .,;\\n]+)?(?: please| pls)?[\\s.!]*$',
+    '^\\s*' + EACH + '(?: in [^ .,;\\n]+)? needs? (?:an? |the )?' + NOUN + '[\\s.!]*$',
+    // a stated number shows that the same edit comes back many times
+    CLAUSE + '(?:just )?(?:replace|swap|switch|update|change) (?:(?! (?:that|which) )[^.;\\n]|\\.\\w){1,60}? (?:in|across) (?:all )?(?:of )?' + COUNT + '(?=\\s*(?:$|[.,;\\n]))',
     REWORK + '(?:(?:(?! and )[^.,;\\n]){1,60}? ' + IN + ')?' + EACH,
     CONTENT + '(?:(?! and )[^.,;\\n]){0,40}? ' + IN + EACH,
     // interface work differs from screen to screen
@@ -103,18 +111,15 @@ const JUDGED = /\b(audit|review|re-?design|restyle)\w*\b/;
 // A list item that builds something, unlike "fix header" or "bump version".
 const LIST_ITEM = /^[ \t]*(?:[-*•]|\d{1,3}[.)])[ \t]+\S.*/gm;
 const BUILDS = /\b(add|implement|build|create|write|refactor|convert|migrate|port)\b/;
-const FILE = /\b[\w./\\-]{1,200}\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|luau?|css|html|json|ya?ml|toml|md|sql|sh|ps1|vue|svelte|swift|kt)\b/g;
+const FILE = /(?<![\w./\\-])[\w./\\-]{1,200}\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|luau?|css|html|json|ya?ml|toml|md|sql|sh|ps1|vue|svelte|swift|kt)\b/g;
 // Interface and gameplay work, and the repetitive work that is not, wherever it happens.
 const INTERFACE = /\b(ui|ux|hud|gameplay|menus?|screens?|pages?|layouts?|components?|buttons?|dark mode|responsive|restyle|redesign)\b/;
-const MECHANICAL = /\b(tests?|types?|typings|validation|lint\w*|convert|migrat\w*|log(s|ging)?|imports?|headers?|console\.\w+)\b/;
+const MECHANICAL = /\b(replace|swap|switch|tests?|types?|typings|validation|lint\w*|convert|migrat\w*|log(s|ging)?|imports?|headers?|console\.\w+)\b/;
 
 const hits = (text, table) => table.filter(([, re]) => re.test(text)).map(([name]) => name);
-const SCAN_LIMIT = 3_000; // characters; sorting runs before every prompt and has to stay under 1 ms
 /** What the user typed, without code. A long message says what it wants at its start or its end. */
 const request = (prompt) => shorten(withoutCode(typedText(prompt)));
-function shorten(text) {
-  return (text.length > SCAN_LIMIT ? `${text.slice(0, SCAN_LIMIT / 2)}\n${text.slice(-SCAN_LIMIT / 2)}` : text).toLowerCase();
-}
+const shorten = (text) => ends(text).toLowerCase().replace(/\s+/g, (s) => (s.includes('\n') ? '\n' : ' ')); // some patterns are slow on long runs of blanks
 function hardParts(work) {
   const heavy = hits(work, HEAVY);
   if (!heavy.length && HARD_TO_BUILD.test(work.replace(EASY_PARSER, ' '))) heavy.push('advanced algorithm');
@@ -129,7 +134,7 @@ export const LIMITS = {
 };
 
 // delegate "tier": 3D and animation go to the heavy model, when the message asks for work.
-const VISUAL = /\b(3d|animat\w*|shaders?|vfx|blender|rig(ged|ging)?|render(s|ed|ing)? (the |a |this |my )?(3d |final )?(scene|animation|frames?|video|shot|image|model))\b/;
+const VISUAL = /\b(3d|animat\w*|animier\w*|shaders?|vfx|blender|rig(ged|ging)?|render(s|ed|ing)? (the |a |this |my )?(3d |final )?(scene|animation|frames?|video|shot|image|model))\b/;
 // Words that make it a text or code chore, whatever it is about.
 const CHORE = /\b(typos?|readme|docs?|documentation|comments?|links?|rename|changelog|gitignore|tests? for|unit tests?|(change|fix|update|correct) [^.,;\n]{0,40}\bfile ?names?)\b/;
 // A new number for one setting, even when it is called animationDuration.
@@ -137,17 +142,28 @@ const VALUE_EDIT = /^\s*(?:(?:please|just) )*(?:change|set|update|increase|decre
 // Motion of ordinary interface parts is a line of CSS, unless a real 3D word is there too.
 const UI_MOTION = /\b(css|hover\w*|fad(e|es|ing)|modals?|buttons?|tooltips?|dropdowns?|spinners?|loading)\b|\b(duration|speed|delay) to \d/;
 const REAL_3D = /\b(3d|shaders?|vfx|blender|rig(ged|ging)?|characters?|walk\w*|idle|attack\w*|swing\w*|npcs?|enem(y|ies))\b/;
-const DOING = /\b(make|create|build|generate|add|animate|render|model|rig|fix|change|improve|redo|replace|remake|(write|implement) (an? |the )?([\w-]+ ){0,2}(shaders?|vfx|animations?))\b/;
+const DOING = /\b(make|create|build|generate|add|animate|render|model|rig|fix|change|improve|redo|replace|remake|re(build|work|write)|bau(e|en)?|erstell(e|en)?|animier(e|en)?|(write|implement) (me )?(an? |the )?([\w-]+ ){0,2}(shaders?|vfx|animations?))\b/;
 // One small change to how something looks. With a second clause or anything to make, it is real visual work.
 const MORE_THAN_AN_EDIT = /\b(make|create|build|generate|add|animate|write|implement|fix|improve|redo|replace|remake|and|then)\b|[.!?]\s+\S|[,;:\n]\s*\S/;
 const smallLook = (text) => !MORE_THAN_AN_EDIT.test(text) && hits(text, LIGHT).length > 0;
+const SENTENCE = /[.;!?]+(?=\s|$)(?!\s+(?:please |just )?\w+ (?:it|them|em)\b)|\n+/; // "It looks bad. Rebuild it" is one request
+// A mail, a list or a commit about it is what gets made, not the thing itself.
+const ABOUT = /\b(?:write|send|make|create|add|generate|do) (?:me )?(?:an? |the |my )?(?:[\w-]+ )?(?:e-?mails?|mail|tweet|posts?(?!-| process)|lists?|summary|description|commit|folder|backup|zip|pull request)\b/;
+// What a request makes: "an explosion for the boss", not "an explosion sound".
+const EFFECT = '(?:(?:slash|smoke|fire|explosion|sparks?|lightning|magic|particle|dust|fog|feuerwerk) (?:effe[ck]ts?|auras?|systems?)|anim(?:ation)?s?|shaders?|vfx|3d models?|explosion(?:s|en)?|fireworks?|feuerwerk|cutscenes?|(?:walk|run|idle) cycles?|god rays)';
+const HEAD = '(?=\\s*(?:[,:.;+\\n]|$)| (?:with|that|where|which|for|between|mit|für|neu)(?!\\p{L}))';
+const WORDS = "(?:(?!(?:to|on|in|of|for|from|at|and|with|that|about|fix|change|update|remove|move|check|test|show|open|review|hide|close|delete|rename|i|we|you|like)\\b)[\\p{L}\\d'-]+ ){0,5}?";
+const BUILD = CLAUSE + "\\s*(?:(?:i|we|ich|lets|let's|just|now) )?(?:redo |redesign |rework |(?:re)?build |create |implement |develop |design |(?:make|add)(?: me)? (?:an? |new )|(?:need|want) an? |brauche eine?n? |baue? |erstelle? )";
+const MAKES_EFFECT = new RegExp(BUILD + WORDS + EFFECT + HEAD, 'u');
+const isVisual = (t) => VISUAL.test(t) || (MAKES_EFFECT.test(t) && !INTERFACE.test(t));
+const visualWork = (t) => isVisual(t) && !CHORE.test(t) && !ABOUT.test(t) && (DOING.test(t) || MAKES_EFFECT.test(t));
 const ASKS = /^\s*(what|why|how|who|which|when|where|is|are|does|do you|explain|tell me)\b/i;
 
 export function kindOf(prompt) {
-  const whole = request(prompt);
-  if (!VISUAL.test(whole)) return null;
+  const whole = request(prompt).replace(FORBIDDEN, ' ');
+  if (!isVisual(whole)) return null;
   const text = whole.replace(FILE, ' ').replace(SMALL_EDIT, ' '); // a file name says where, not what
-  return !ASKS.test(text) && !CHORE.test(text) && !VALUE_EDIT.test(text) && !smallLook(text) && VISUAL.test(text) && DOING.test(text) && (!UI_MOTION.test(text) || REAL_3D.test(text)) ? { name: '3D or animation' } : null;
+  return !ASKS.test(text) && !VALUE_EDIT.test(text) && !smallLook(text) && text.split(SENTENCE).some(visualWork) && (!UI_MOTION.test(text) || REAL_3D.test(text)) ? { name: '3D or animation' } : null;
 }
 
 /** `route:opus` picks a model for one prompt; `route:off` skips routing for it. */
@@ -164,8 +180,9 @@ export function resolveMode(mode, { score, escalations = 0 }) {
 export function classify(prompt, config, { escalations = 0, force = false, failed = false, size = prompt.length } = {}) {
   // Pasted logs and code add context size, but their words are not the request.
   const whole = withoutCode(typedText(prompt));
-  const text = shorten(whole);
-  const all = whole.toLowerCase().replace(FORBIDDEN, ' '); // danger counts wherever it is mentioned
+  const text = shorten(whole).replace(FORBIDDEN, ' '); // "do not touch the animation system" is no work on it
+  const lower = whole.toLowerCase();
+  const all = DANGER.test(lower) ? lower.replace(FORBIDDEN, ' ') : ''; // danger counts wherever it is mentioned
   const list = text.match(LIST_ITEM) ?? [];
   const items = list.length;
   const words = text.match(/\S+/g)?.length ?? 0;

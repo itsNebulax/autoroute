@@ -1,5 +1,5 @@
 // Compact hook payloads and escalation handoffs. A short report is left intact.
-// A long report keeps its start, later failing lines, file:line hits and the status line.
+// A long report keeps its start and end, the failing lines and file:line hits between, and the status line.
 
 const FAIL_LINE = /(fail|error|assert|exception|traceback|expected|received|✖|✗|not ok)/i;
 const FILE_LINE = /\b[\w./\\-]+\.[A-Za-z][\w]{0,8}:\d+\b/;
@@ -14,18 +14,16 @@ export function compactText(text, limit = 1200) {
   return clean.length > limit ? `${clean.slice(0, limit - 6)}\n[cut]` : clean;
 }
 
-// The start of a report says what was tried and what the worker suspects.
-const EXCERPT = 2000;
-
 /**
- * Build a structured handoff packet: status, start of the report, and the failing lines
- * and file references from the rest. A report that would not get shorter is returned unchanged.
+ * Build a structured handoff packet: status, start of the report (what was tried), its end
+ * (the next step), and the failing lines and file references from the rest. A report that would not get shorter is returned unchanged.
  */
 export function compressHandoff(text, { limit = 3600 } = {}) {
   const raw = String(text ?? '');
-  if (raw.length <= EXCERPT) return raw;
+  const start = Math.floor(limit * 0.55);
+  if (raw.length <= start) return raw;
 
-  const lines = raw.slice(EXCERPT).split(/\r?\n/);
+  const lines = raw.slice(start).split(/\r?\n/);
   const status = raw.match(STATUS)?.at(-1) ?? '';
   const fails = [];
   const files = [];
@@ -40,7 +38,8 @@ export function compressHandoff(text, { limit = 3600 } = {}) {
   const packet = [
     'HANDOFF',
     status && `status: ${status.replace(/^AUTOROUTE_STATUS:\s*/i, '')}`,
-    `excerpt:\n${raw.slice(0, EXCERPT).trim()}`,
+    `excerpt:\n${raw.slice(0, start).trim()}`,
+    `end:\n${raw.slice(Math.max(start, raw.length - Math.floor(limit * 0.2))).trim()}`,
     fails.length ? `failing:\n${fails.map((l) => `- ${l}`).join('\n')}` : null,
     files.length ? `files: ${files.join(', ')}` : null,
     `note: original report was ${raw.length} chars; middle omitted`,

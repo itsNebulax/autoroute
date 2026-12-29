@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0
+
+Mostly bug fixes. [Measured](docs/MEASUREMENTS.md#version-220-against-210-and-no-plugin): costs about the same as 2.1.0, and routing on 200 unseen messages is no more accurate (125 against 124).
+
+- `delegate tier`: making an explosion, a cutscene or a walk cycle goes to Opus; a sound, a color or a small edit near one stays. A mail, a list, a commit or a folder about 3D work stays too.
+- "Do not touch X" is no longer read as work on X, and what follows it in the same sentence still counts.
+- 3D work is judged sentence by sentence, so an unrelated sentence no longer changes the result.
+- More ways to ask for the same work in many files are recognised, such as "types for the 12 modules" and "add a license header to every source file".
+- A pin no longer starts a worker for a light task when the session's model is unknown.
+- Stuck detection also works when the session's model is unknown, counts script runs stopped by the shell timeout, and counts commands that end at the same moment. A logged "1 failed" no longer outweighs a green summary or exit code.
+- A `cd` into a subfolder no longer hides edits elsewhere in the project.
+- A worker on the model set as `models.heavy` gets the log of failed attempts. An advisor that you refuse does not count as a diagnosis.
+- Reports passed between workers keep their end when they are shortened.
+- A settings file that starts with a byte order mark is read.
+- After `/model`, the next message is sorted for the new model.
+
 ## 2.1.0
 
 Measured with two runs per task only: see [Measurements](docs/MEASUREMENTS.md#version-210). That run missed long searches that print something new each time; fixed afterwards and checked by replaying the sessions, not by new runs.
