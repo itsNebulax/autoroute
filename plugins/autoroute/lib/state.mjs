@@ -15,6 +15,7 @@ const LOG_LIMIT = 5 * 1024 * 1024;
 
 export const dataDir = () => process.env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.claude', 'plugins', 'data', 'autoroute');
 export const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 24);
+export const newId = () => crypto.randomUUID().slice(0, 8);
 const safe = (id) => String(id ?? 'unknown').replace(/[^\w-]/g, '_').slice(0, 100);
 
 function readJson(file) {
@@ -64,9 +65,9 @@ export class Session {
       ...this.list('pending').filter((r) => now - r.ts < PENDING_TTL),
     ];
   }
-  /** Workers that really started, or are about to. Refused and failed launches do not count. */
+  /** Workers that really started, or are about to. Refused launches and those that never started do not count. */
   started() {
-    return [...new Map([...this.running(), ...this.list('agents')].map((r) => [r.key, r])).values()];
+    return [...new Map([...this.list('starts'), ...this.running(), ...this.list('agents')].map((r) => [r.key, r])).values()];
   }
   isActive(agentId) {
     const rec = this.get('active', agentId);

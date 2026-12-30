@@ -14,6 +14,46 @@ Measured on 22 December 2026 with Claude Code 2.1.345 on Windows, using `claude 
 | Tools | A command line version of 8 functions, with tests | Same |
 | Hard | Find and fix the race conditions in a connection pool | 4 hidden tests |
 
+## Version 2.3.0 pilot on larger projects
+
+Measured on 30 December 2026, one run per cell, default `delegate`, on the five projects in `bench/projects`. All 20 runs passed their hidden checks. $2.71 in total.
+
+| Project | Haiku | Haiku + 2.3.0 | Opus | Opus + 2.3.0 |
+| --- | --- | --- | --- | --- |
+| Cross-module bug | $0.009 | $0.009 | $0.149 | $0.151 |
+| Feature | $0.017 | $0.022 | $0.279 | $0.305 |
+| Large UI change | $0.021 | $0.033 | $0.328 | $0.318 |
+| Bulk change (callbacks to promises) | $0.017 | $0.014 | $0.241 | $0.259 |
+| Session with follow-ups | $0.009 | $0.012 | $0.264 | $0.247 |
+| Total | $0.074 | $0.091 | $1.261 | $1.280 |
+
+- AutoRoute started no worker and added no note in any run, so this pilot shows no saving. Differences come from single runs.
+- The bulk change was not recognised as a large job, so it was not handed from Opus to Haiku. The 39% saving above comes from a task whose wording is recognised.
+- Haiku alone passed all five, so these projects cannot show whether a stronger model helps.
+
+## Version 2.3.0 against 2.2.0, 2.1.0 and no plugin
+
+Measured on 30 December 2026 with `node bench/run.mjs`, two or three runs per cell. Mean cost of finished runs, all runs passed unless noted. A dash was not run.
+
+| Task, session model, `delegate` | No plugin | 2.1.0 | 2.2.0 | 2.3.0 |
+| --- | --- | --- | --- | --- |
+| Large (8 modules), Opus, big | $0.207 | - | $0.143 | $0.127 |
+| Ordinary, Haiku, big | $0.004 | $0.004 | $0.004 | $0.004 |
+| Formula "parity", Haiku, big | $0.030 | $0.078 | $0.016 | $0.022 |
+| Formula "mixed", Haiku, big | - | - | 1 of 3 | 1 of 3 |
+| Settings menu, Haiku, tier | $0.008 | $0.007 | $0.007 | $0.035 |
+| Combat system, Haiku, tier | $0.008 | $0.008 | $0.007 | $0.057 |
+| Race condition, Haiku, tier | $0.022, 0 of 2 | - | $0.235, 0 of 2 | $0.297, 2 of 2 |
+
+Opus alone on the race condition: $0.256, 0 of 2.
+
+- Large work: 2.3.0 cost about 39% less than Opus alone and 11% less than 2.2.0.
+- **On the menu and combat tasks `delegate tier` cost more and bought nothing.** Haiku alone passed every run. 2.3.0 handed them to Sonnet (the model followed the note in 4 of 6 runs).
+- On the race condition only 2.3.0 passed, through an Opus worker, at about 13 times the cost of a Haiku run that failed. Two runs are too few to tell whether the hand-over or luck made the difference.
+- All 6 failing race runs (Haiku, Haiku with 2.2.0, Opus) failed only one case of the check: the same connection is released twice in a row while a caller waits. Run again with a single release, they passed the rest. So the row says little about who finds the race conditions.
+- 2.3.0 no longer hands interface, gameplay or bug work to a stronger model in `delegate tier`. The 2.3.0 column shows the build before that change; it was not run again.
+- These tasks are small, so they do not show whether a stronger model helps with harder UI, gameplay or bug work.
+
 ## Version 2.2.0 against 2.1.0 and no plugin
 
 Measured on 29 December 2026 with `node bench/run.mjs` (54 runs, other plugins off, default settings). Cost is the mean of the runs that finished; a run cut off after 10 minutes has no cost.

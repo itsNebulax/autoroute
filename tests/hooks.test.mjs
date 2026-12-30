@@ -47,7 +47,7 @@ describe('hooks', { concurrency: 4 }, () => {
     for (const p of [
       '<pasted_content id="1">\nTypeError: x\n</pasted_content id="1">\nfix this bug in the cart',
       '<ide_opened_file>src/a.ts</ide_opened_file>\n<ide_selection>x</ide_selection>\nadd a login page',
-      '/Users/me/app.ts crashes on start, fix it',
+      '/Users/me/app.ts needs a new login page with validation, add it',
     ]) assert.match(s.ctx(await s.prompt(p)), /sonnet-worker/, p);
   });
 
@@ -344,7 +344,7 @@ describe('hooks', { concurrency: 4 }, () => {
     assert.match(await s.command('stats'), /escalate 1/);
   });
 
-  test('ordinary tasks get no hint, large and too-hard ones do', async (t) => {
+  test('ordinary and hard tasks get no hint, large ones do', async (t) => {
     const s = sandbox(t);
     const big = 'add tests for every module in src';
     const hard = 'fix the race condition in save()';
@@ -352,7 +352,7 @@ describe('hooks', { concurrency: 4 }, () => {
     for (const p of small) assert.equal((await s.prompt(p)).out, '', p);
     // Session model unknown: the hint says when it applies.
     assert.match(s.ctx(await s.prompt(big)), /large job\. If this session runs on Opus or Fable.*single autoroute:haiku-worker/);
-    assert.match(s.ctx(await s.prompt(hard)), /weaker model than Opus: it is tried here first.*autoroute:opus-worker takes over/);
+    assert.equal(s.ctx(await s.prompt(hard)), '');
 
     const on = (model) => s.hook('PostModelSwitch', { to_model: model });
     await on('claude-opus-5-5');
@@ -360,11 +360,11 @@ describe('hooks', { concurrency: 4 }, () => {
     assert.match(s.ctx(await s.prompt(big)), /haiku-worker/);
     assert.match(await s.command('status'), /Tip: a session on Haiku or Sonnet/);
     await on('claude-sonnet-5-5');
-    assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
+    assert.equal(s.ctx(await s.prompt(hard)), '');
     assert.equal(s.ctx(await s.prompt(big)), '');
     assert.doesNotMatch(await s.command('status'), /Tip/);
     await on('claude-haiku-5-5');
-    assert.match(s.ctx(await s.prompt(hard)), /opus-worker/);
+    assert.equal(s.ctx(await s.prompt(hard)), '');
     assert.equal(s.ctx(await s.prompt(big)), '');
     assert.match(s.ctx(await s.prompt('route:sonnet add a login page')), /selected sonnet/);
     await s.command('mode', 'performance');

@@ -6,7 +6,7 @@ argument-hint: "[task]"
 
 # Routing work with AutoRoute
 
-The AutoRoute estimate that comes with a request is based on keywords and size. It is a starting point. If reading the request or the code shows something different, choose the tier yourself. A model the user asked for always wins.
+The AutoRoute estimate that comes with a request comes from a small model that runs on this computer and judges the kind of work, its size and its risk. It is a starting point. If reading the request or the code shows something different, choose the tier yourself. A model the user asked for always wins.
 
 ## 1. Choose the tier
 
@@ -35,9 +35,9 @@ When AutoRoute names an open-source tool, use it for the extraction and read onl
 
 ## 3. Split large requests
 
-Use as few workers as the job allows. Every extra worker pays the start-up cost again. Split when parts are independent (different files, no part needs another's result) and each part is large on its own, or when parts need different models. Do small leftover parts yourself.
+Use as few workers as the job allows. Every extra worker pays the start-up cost again. When AutoRoute says that its limit of Opus starts is used up, ask the user before starting one. Split when parts are independent (different files, no part needs another's result) and each part is large on its own, or when parts need different models. Do small leftover parts yourself.
 
-For repetitive work, name the pattern, the files and the check. Do parts that need their own judgement here.
+For repetitive work, name the pattern, the files and the check. Do parts that need difficult judgement here. Reviews and audits stay here too, also when they cover many files.
 
 Run independent parts in parallel and dependent parts in order.
 

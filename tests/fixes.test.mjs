@@ -37,9 +37,9 @@ test('handoff keeps what was tried', () => {
 });
 
 test('author is not a security risk, auth is', () => {
-  const risk = (p) => classify(p, sanitize({})).dimensions.risk;
-  assert.equal(risk('change the author name in the footer'), 0);
-  for (const word of ['auth', 'oauth', 'authentication', 'authorization']) assert.ok(risk(`fix the ${word} bug`) > 0, word);
+  const risk = (p) => classify(p, sanitize({})).risky;
+  assert.equal(risk('change the author name in the footer'), false);
+  for (const word of ['auth', 'oauth', 'authentication', 'authorization']) assert.ok(risk(`fix the ${word} bug`), word);
 });
 
 test('disabling the only tool leaves the others off', () => {
@@ -62,10 +62,7 @@ test('stats claim no savings: a background worker reports no tokens', async () =
   assert.doesNotMatch(text, /saved|savings|cost index/i);
 });
 
-test('bump and log reading are not misread', () => {
-  const signals = (p) => classify(p, sanitize({})).signals;
-  assert.ok(!signals('fix the bump animation on the car').includes('version bump'));
-  assert.ok(signals('bump lodash to 4.17.21').includes('version bump'));
+test('log reading is not misread', () => {
   assert.equal(checkFailed('cat build.log', '3 errors', false), null);
   assert.equal(checkFailed('cd app && cat build.log | grep error', '3 errors', false), null);
   assert.equal(checkFailed('npm test | tail -5', '3 failed', false), true);
@@ -82,9 +79,9 @@ test('circuit: shifted positions and timestamps are still the same failure', () 
 });
 
 test('auth identifiers are a risk, authors are not', () => {
-  const risk = (p) => classify(p, sanitize({})).dimensions.risk;
-  for (const word of ['AuthProvider', 'authMiddleware', 'auth_token', 'authorisation', 'oauth2']) assert.ok(risk(`fix the ${word} bug`) > 0, word);
-  for (const word of ['author', 'authors', 'authority']) assert.equal(risk(`change the ${word} text`), 0, word);
+  const risk = (p) => classify(p, sanitize({})).risky;
+  for (const word of ['AuthProvider', 'authMiddleware', 'auth_token', 'authorisation', 'oauth2']) assert.ok(risk(`fix the ${word} bug`), word);
+  for (const word of ['author', 'authors', 'authority']) assert.equal(risk(`change the ${word} text`), false, word);
 });
 
 test('handoff keeps a cause stated further down', () => {

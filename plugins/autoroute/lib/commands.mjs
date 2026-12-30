@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MODES, OSS_PROFILES, SETTINGS, TIERS, loadConfig, saveConfig, sanitize, setKey } from './config.mjs';
+import { DEFAULTS, MODES, OSS_PROFILES, SETTINGS, TIERS, loadConfig, saveConfig, sanitize, setKey } from './config.mjs';
 import { listProfiles } from './oss.mjs';
 import { readEvents } from './state.mjs';
 
@@ -8,7 +8,7 @@ const MODE_TEXT = {
   eco: 'prefers cheaper models',
   balanced: 'balances quality, speed and usage',
   performance: 'prefers stronger models',
-  auto: 'picks eco, balanced or performance per request',
+  auto: 'picks eco or balanced per request',
 };
 const onOff = (b) => (b ? 'on' : 'off');
 const time = (ms) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
@@ -64,11 +64,21 @@ function status(config, problem, dir, session) {
     `Last estimate:  ${est ? `${est.alias} (${est.why}${est.score === undefined ? '' : `; score ${est.score}`})` : 'none for the last prompt'}`,
     `Running now:    ${running.length ? running.map((r) => `${r.task ?? 'worker'} on ${r.alias ?? 'unknown'}`).join(', ') : 'nothing'}`,
     `Limits:         ${config.maxParallel} at once, ${config.maxAgentsPerPrompt} per prompt, ${config.maxEscalations} escalations per task`,
+    `Opus starts:    ${session.started().filter((l) => l.suggested).length} suggested by AutoRoute in this session, limit ${config.maxOpusPerSession || 'off'}`,
+    ...(config.shadow ? ['Shadow mode:    on, hand-overs are only recorded', ...shadowLines(readEvents(dir).filter((e) => e.session === session.id))] : []),
   ];
   if (/opus|fable/i.test(session.get('meta', 'main')?.model ?? '')) out.push('', 'Tip: a session on Haiku or Sonnet (/model haiku, /model sonnet) costs far less, and AutoRoute can still bring in Opus when a task proves too hard.');
   if (problem) out.push('', `Warning: ${problem}. Fix ${path.join(dir, 'config.json')} or run /autoroute:config reset.`);
   if (/^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE ?? '')) out.push('', 'Warning: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set, so every worker runs on one model and routing has no effect.');
   return out.join('\n');
+}
+
+/** What shadow mode recorded, or nothing. */
+function shadowLines(events) {
+  const kept = events.filter((e) => e.did === 'shadow');
+  const ids = new Set(kept.map((e) => e.id));
+  const passed = events.filter((e) => e.e === 'passed' && ids.has(e.id)).length;
+  return kept.length ? [`  Recorded only: ${kept.length} (${pairs(count(kept, 'would'))}); a later check passed without help after ${passed}`] : [];
 }
 
 export function summarize(events) {
@@ -119,8 +129,11 @@ function stats(words, dir, session) {
     `  Resumed runs: ${all.reduce((n, a) => n + Math.max(0, a.runs - 1), 0)}`,
     `  Blocked:      ${blocked.length ? pairs(count(blocked, 'guard')) : 'none'}`,
   );
-  const stuck = events.filter((e) => e.e === 'stuck').length;
-  const circuits = events.filter((e) => e.e === 'circuit').length;
+  const decided = events.filter((e) => e.did);
+  if (decided.length) out.push(`  Decisions:    ${pairs(count(decided, 'did'))}`, ...shadowLines(events));
+  const told = events.filter((e) => e.did === undefined || e.did === 'sent'); // older records have no "did"
+  const stuck = told.filter((e) => e.e === 'stuck').length;
+  const circuits = told.filter((e) => e.e === 'circuit').length;
   if (stuck) out.push(`  Got stuck:    ${stuck} (checks kept failing, so a stronger model was suggested)`);
   if (circuits) out.push(`  Circuit:      ${circuits} (the same check output repeated, so a stronger model was suggested)`);
   if (failed) out.push(`  Failed to start: ${failed}`);
@@ -186,7 +199,14 @@ function configure(words, raw, config, dir) {
       'Rules:   /autoroute:config add-rule <light|standard|heavy> <text>',
       '         /autoroute:config remove-rule <light|standard|heavy> <text>',
       'Reset:   /autoroute:config reset',
+      '         /autoroute:config reset feedback',
     ].join('\n');
+  }
+  if (action === 'reset' && key) {
+    if (key !== 'feedback') return 'Use /autoroute:config reset for all settings, or /autoroute:config reset feedback for your ratings.';
+    config.feedback = { ...DEFAULTS.feedback };
+    saveConfig(dir, config);
+    return 'Your ratings are cleared.';
   }
   if (action === 'reset') {
     saveConfig(dir, sanitize({}));

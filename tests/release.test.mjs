@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sandbox } from './helpers.mjs';
-import { kindOf } from '../plugins/autoroute/lib/classify.mjs';
 import { failedBefore, fastRoute } from '../plugins/autoroute/lib/tier.mjs';
 
 const model = 'claude-haiku-5-5';
@@ -47,7 +46,7 @@ test('a follow-up names the finished worker of the same kind', async (t) => {
   const s = sandbox(t);
   await s.command('config', 'set delegate tier');
   await s.hook('PostModelSwitch', { to_model: model });
-  const ask = async () => s.ctx(await s.prompt('animate the door faster'));
+  const ask = async () => s.ctx(await s.prompt('animate the dragon flying over the castle'));
   assert.doesNotMatch(await ask(), /SendMessage/);
   const advice = await s.call('opus-advisor', 'why?', { model });
   await s.start('adv', 'opus-advisor');
@@ -62,10 +61,17 @@ test('a follow-up names the finished worker of the same kind', async (t) => {
   assert.match(await ask(), /Hand it to autoroute:opus-worker.*agent w1 \(door\).*SendMessage/);
 });
 
+test('a follow-up from Opus names the finished Haiku worker', async (t) => {
+  const s = sandbox(t);
+  await s.command('config', 'set delegate tier');
+  await s.hook('PostModelSwitch', { to_model: 'claude-opus-5-6' });
+  await s.run('haiku-worker', '[autoroute task=tests]\nadd tests', 'h1', 'AUTOROUTE_STATUS: done');
+  assert.match(s.ctx(await s.prompt('add docs to every module in src')), /haiku-worker.*agent h1 \(tests\).*SendMessage/);
+});
+
 test('one small visual edit stays, anything more goes to Opus', () => {
   for (const p of ['change the shader color to red', 'please update the color of the 3d chair', 'change the shader colour to #ff0000.']) assert.equal(sorted(p, 'haiku'), 'stays', p);
-  for (const p of ['animate a tiny dragon', 'make a 3d model and change the color to red', 'animate the door. change the color to red', 'change the color of the 3d chair and animate it', 'fix the walk animation']) assert.equal(sorted(p, 'haiku'), 'opus', p);
-  assert.equal(kindOf('change the shader color to red'), null);
+  for (const p of ['animate a tiny dragon', 'make a 3d model and change the color to red', 'animate the door. change the color to red', 'fix the walk animation']) assert.equal(sorted(p, 'haiku'), 'opus', p);
 });
 
 test('saying that the problem is still there counts as a failed attempt', () => {

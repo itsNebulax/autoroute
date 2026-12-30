@@ -1,12 +1,12 @@
-import { NEW_TASK, RANK, failedBefore, goesLight, pinStays, tierHint, workerFor } from './tier.mjs';
+import { BRIEF, NEW_TASK, RANK, failedBefore, goesLight, opusWish, pinStays, tierHint, workerFor } from './tier.mjs';
 import path from 'node:path';
-import { classify, kindOf, parseOverride } from './classify.mjs';
+import { classify, parseOverride } from './classify.mjs';
 import { failingLines, fingerprint, isEnvironment, isSpecific, noteFailure, progress, tripped } from './circuit.mjs';
 import { TIERS } from './config.mjs';
 import { compactText, compressHandoff } from './compress.mjs';
 import { normalizePath, overlaps, parseHeader, stripHeader } from './header.mjs';
 import { matchOss, ossHint } from './oss.mjs';
-import { hash } from './state.mjs';
+import { hash, newId } from './state.mjs';
 import { checkFailed, crashed, exitKnown, isTestFile, runsCode, settles, shellEdits } from './stuck.mjs';
 import { typedText } from './text.mjs';
 
@@ -20,6 +20,8 @@ const advisorFor = (alias) => `autoroute:${ADVISOR}${alias === 'opus' ? '' : ` w
 const CONSULT = 'It only reads; you apply its diagnosis. Start its prompt with [autoroute task=<short-name> why="<few words>"], then the problem and how to check it. Say what was tried; failed checks after an edit are attached automatically.';
 // Asks to repair something: then a check that failed before any edit is the job, not an old failure.
 const FIXING = /\b(fix\w*|debug\w*|bugs?|fail\w*|errors?|broken|crash\w*|pass|green|behebe|repar\w*|fehler|corrig\w*)\b/i;
+// The answer to "may I start Opus?", and nothing more than that.
+const YES = /^(?:ok(?:ay)?[\s,.!]*)?(?:(?:yes|yep|yeah|sure|ja|s[ií]|oui|please(?: do)?|go ahead|go for it|do it|start it|mach das)[\s,.!]*)+$/i;
 const START_WINDOW = 60_000;
 const REPORT_LIMIT = 4500; // two reports fit in the 10,000 character hook output cap
 const OWN_COMMAND = /^\/autoroute:(enable|disable|status|mode|stats|config|tools)\b/; // answered by handle.mjs
@@ -47,6 +49,43 @@ const deny = (reason) => ({
   hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AutoRoute: ${reason}` },
 });
 
+// ---------------------------------------------------------------- decisions
+
+const isOpus = (alias) => RANK[alias] >= RANK.opus;
+const atLimit = (starts, config) => config.maxOpusPerSession > 0 && starts.filter((l) => l.suggested).length >= config.maxOpusPerSession;
+const limitText = (config) => `the limit of ${config.maxOpusPerSession} Opus start(s) that AutoRoute may suggest in this session is used up. Go on here. If that gets nowhere, stop and ask the user, who can still start Opus by adding route:opus to a message.`;
+
+/**
+ * Every hint for Claude passes here: it writes one record of the decision and returns what is really sent.
+ * `asked`: the user chose the model, so no launch limit. `forced`: they did so for this prompt, so shadow mode sends it too.
+ * The record holds labels only, never text from the prompt.
+ */
+function decide(hint, record, session, config, { asked = false, forced = false, agent = null, barred, would = hint?.match(/autoroute:(\w+-\w+)/)?.[1] ?? 'stay' } = {}) {
+  const id = newId();
+  const opus = would.startsWith('opus');
+  if (opus && !forced && (barred ?? session.get('meta', 'turn')?.barred)) [hint, would] = [null, 'stay']; // the user said no Opus
+  const did = would === 'stay' ? 'stay' : config.shadow && !forced ? 'shadow' : opus && !asked && atLimit(session.list('starts'), config) ? 'limit' : 'sent';
+  session.log({ ...record, id, would, did });
+  if (did === 'shadow') session.put('shadow', id, { ts: Date.now(), agent });
+  // also at the limit: a start that follows then is still one AutoRoute brought up, and admit() refuses it
+  if ((did === 'sent' || did === 'limit') && opus && !asked) session.put('meta', 'suggested', { ts: Date.now() });
+  if (did === 'limit') session.put('meta', 'limit', { ts: Date.now() });
+  return did === 'shadow' ? null : did === 'limit' ? `AutoRoute: ${limitText(config)}` : hint;
+}
+
+/** Shadow mode: whether a check passed later although the hint was kept back. */
+function passedAlone(input, session) {
+  const open = session.list('shadow').filter((s) => s.agent === (input.agent_id ?? null));
+  if (!open.length) return;
+  const { command, output, errored } = shellResult(input);
+  if (checkFailed(command, output, errored) !== false || !settles(command, session.get('meta', roundsKey(input))?.log?.at(-1)?.command)) return;
+  for (const { key } of open) {
+    session.log({ e: 'passed', id: key });
+    session.drop('shadow', key);
+  }
+}
+const dropShadows = (session) => session.list('shadow').forEach((s) => session.drop('shadow', s.key));
+
 // ---------------------------------------------------------------- prompts
 
 export function onPrompt(input, session, config) {
@@ -70,24 +109,28 @@ export function onPrompt(input, session, config) {
   // Only a new task clears what was tried. "Continue" keeps the count, "still broken" is answered here and starts it again.
   const failed = failedBefore(typed);
   const fresh = !failed && NEW_TASK.test(explicit ?? typed);
-  session.put('meta', 'turn', { ts: Date.now(), off: override === 'off', fixing: failed || FIXING.test(typed.slice(0, 20_000)) || (!fresh && session.get('meta', 'turn')?.fixing) });
+  const pin = config.pin !== 'none' ? config.pin : null;
+  const wish = opusWish(typed);
+  const asked = Boolean(explicit) || isOpus(override ?? pin) || wish === true || Boolean(typed.length < 40 && YES.test(typed) && session.get('meta', 'limit'));
+  const barred = wish === false;
+  session.drop('meta', 'limit'); // a yes counts only right after it
+  session.put('meta', 'turn', { ts: Date.now(), asked, barred, off: override === 'off', fixing: failed || FIXING.test(typed.slice(0, 20_000)) || (!fresh && session.get('meta', 'turn')?.fixing) });
   const rounds = session.get('meta', 'rounds');
   const tried = failed && rounds;
   if (rounds && fresh) session.put('meta', 'rounds', { ts: Date.now(), failed: 0, runs: 0, baseline: rounds.last ?? rounds.baseline });
-  else if (tried) session.put('meta', 'rounds', { ts: Date.now(), failed: 0, runs: 0, touched: tried.touched, baseline: tried.baseline, log: tried.log, consulted: tried.consulted || tried.diagnosed });
+  else if (tried) session.put('meta', 'rounds', { ts: Date.now(), failed: 0, runs: 0, touched: tried.touched, baseline: tried.baseline, log: tried.log, shadowed: tried.shadowed, consulted: tried.consulted || tried.diagnosed });
   else if (rounds) session.put('meta', 'rounds', { ...rounds, told: false, diagnosed: false });
   session.drop('meta', 'estimate');
+  if (fresh) session.drop('meta', 'suggested');
+  if (fresh && config.shadow) dropShadows(session);
   if (input.permission_mode === 'plan') return null;
   if (!explicit && (!config.enabled || /^\/[\w:-]+(\s|$)/.test(typed))) return null;
 
   if (override === 'off') return null;
-  const chosen = override ?? (config.pin !== 'none' ? config.pin : null);
-  const escalations = session.list('agents').filter((a) => a.from).length;
-  const kind = config.delegate === 'tier' && !chosen ? kindOf(explicit ?? typed) : null;
-  const c = classify(explicit ?? typed, config, { escalations, force: Boolean(explicit || override || kind), failed, size: prompt.length });
-  if (kind) Object.assign(c, { tier: 'heavy', signals: [kind.name, ...c.signals] });
+  const chosen = override ?? pin;
+  const c = classify(explicit ?? typed, config, { force: Boolean(explicit || override), failed });
   const oss = matchOss(explicit ?? typed, config);
-  if (c.kind === 'chat' && !oss) return null;
+  if (c.kind === 'chat' && (!oss || config.shadow)) return null;
   if (c.kind === 'chat' && oss) {
     const hint = ossHint(oss, config);
     session.log({ e: 'route', tier: 'standard', alias: family(session.get('meta', 'main')?.model) ?? 'sonnet', oss: oss.name });
@@ -98,31 +141,35 @@ export function onPrompt(input, session, config) {
   const why = chosen ? `${override ? 'route override' : 'pinned'}: ${chosen}` : c.signals.join(', ') || 'no strong signal';
   const main = family(session.get('meta', 'main')?.model);
   const workAlias = main ?? (c.tier === 'light' ? config.models.light : alias);
-  session.put('meta', 'estimate', { ts: Date.now(), tier: c.tier, score: c.score, mode: c.mode, alias, why, oss: oss?.name ?? null });
-  session.log({ e: 'route', tier: c.tier, alias: workAlias, oss: oss?.name ?? null });
+  session.put('meta', 'estimate', { ts: Date.now(), tier: c.tier, score: c.score, mode: c.mode, domain: c.domain, alias, why, oss: oss?.name ?? null });
 
-  const extras = [ossHint(oss, config)].filter(Boolean);
+  const forced = Boolean(explicit || override);
+  const extras = config.shadow && !forced ? [] : [ossHint(oss, config)].filter(Boolean);
+  const record = { e: 'route', tier: c.tier, alias: workAlias, oss: oss?.name ?? null, model: main ?? 'unknown', domain: c.domain, confidence: c.chance, reason: why };
+  /** `tip` is for the user, when there is nothing to tell Claude. */
+  const answer = (hint, tip = () => null) => {
+    const said = decide(hint, record, session, config, { asked, forced, barred });
+    const text = [said, ...extras].filter(Boolean).join('\n');
+    return text ? context('UserPromptSubmit', compactText(text, 1800)) : tip();
+  };
 
   // "Still broken" goes the same way in both modes: a diagnosis first.
   const sorting = config.delegate === 'tier' && !failed;
   if (!chosen && !explicit && sorting) {
-    const hint = tierHint(c, kind, config.models, main);
-    const text = [hint && hint + resumable(hint, session), ...extras].filter(Boolean).join('\n');
-    return text ? context('UserPromptSubmit', compactText(text, 1800)) : null;
+    const hint = tierHint(c, config.models, main);
+    return answer(hint && hint + resumable(hint, session));
   }
 
   if (!chosen && !explicit && config.delegate !== 'always') {
-    const hint = worthwhile(c, failed, why, main, config, tried?.consulted || tried?.diagnosed, tried?.log?.length);
-    const text = [hint, ...extras].filter(Boolean).join('\n');
-    if (text) return context('UserPromptSubmit', compactText(text, 1800));
+    const hint = worthwhile(c, failed, why, main, config, (tried?.consulted || tried?.diagnosed) && diagnosis(session), tried?.log?.length);
     // a cheaper model is no tip to give for work that can destroy something
-    return c.risky || failed ? null : modelTip(session, c, main, config);
+    return answer(hint, () => (c.risky || failed ? null : modelTip(session, c, main, config)));
   }
 
   // A second copy of the model that is already here only adds its start-up cost. A list can hold lighter items.
-  if (!explicit && main === alias && (chosen || c.items < 2)) return extras.length ? context('UserPromptSubmit', compactText(extras.join('\n'), 1800)) : null;
+  if (!explicit && main === alias && (chosen || c.items < 2)) return answer(null);
 
-  if (!override && !explicit && chosen && pinStays(c, chosen, main, config.delegate)) return extras.length ? context('UserPromptSubmit', compactText(extras.join('\n'), 1800)) : pinTip(session, chosen, config);
+  if (!override && !explicit && chosen && pinStays(c, chosen, main, config.delegate)) return answer(null, () => pinTip(session, chosen, config));
 
   const lines = [
     chosen
@@ -131,20 +178,25 @@ export function onPrompt(input, session, config) {
     `The user wants this done by that worker rather than by the main conversation${main && main !== alias ? '' : `, unless this session itself runs on ${title(alias)}`}. ${FORMAT}`,
   ];
   if (!chosen && c.items >= 2) lines.push(`The request lists ${c.items} items. Each one gets the tier that fits it, with as few workers as possible: related ones share a worker, independent ones run in parallel (at most ${config.maxParallel} at once).`);
-  if (!chosen && c.confidence === 'low') lines.push('The estimate is keyword-based and found little to go on, so reading the request is more reliable here.');
-  lines.push(...extras);
-  return context('UserPromptSubmit', compactText(lines.join('\n'), 1800));
+  if (!chosen && c.confidence === 'low') lines.push('The estimate is a guess with little to go on here, so reading the request is more reliable here.');
+  return answer(lines.join('\n'));
+}
+
+/** What to add to a worker's first line so that it gets the last diagnosis; '' when no report is stored. Never null: a diagnosis was made. */
+function diagnosis(session) {
+  const last = session.list('agents').filter((a) => a.type === `autoroute:${ADVISOR}`).at(-1); // an older one can be about another task
+  return { text: last && session.get('reports', last.key) ? ` Add context=${last.key} to that first line: it forwards the diagnosis.` : '' };
 }
 
 /** Names the finished worker of the kind in `hint`: it has already read the project, a new one starts from nothing. */
 function resumable(hint, session) {
-  const last = session.list('agents').filter((a) => hint.includes(`${a.type} `) && session.get('runs', a.key)?.stopped).at(-1);
+  const last = session.list('agents').filter((a) => hint.includes(a.type) && session.get('runs', a.key)?.stopped).at(-1);
   return last ? ` If this continues the work of agent ${last.key}${last.task ? ` (${last.task})` : ''}, send it there with SendMessage instead of starting a new worker.` : '';
 }
 
 /** Shown to the user, never to the model, so it costs no tokens. */
 function modelTip(session, c, main, config) {
-  if (!config.announce || c.judged || c.tier === 'heavy' || !main || RANK[main] <= RANK.haiku || session.get('meta', 'tip')) return null;
+  if (!config.announce || config.shadow || c.judged || c.tier === 'heavy' || !main || RANK[main] <= RANK.haiku || session.get('meta', 'tip')) return null;
   session.put('meta', 'tip', { ts: Date.now() });
   return { systemMessage: `AutoRoute tip: this looks like ordinary work. /model haiku costs far less than ${title(main)}, and AutoRoute brings in ${title(config.models.heavy)} if it gets stuck.` };
 }
@@ -159,24 +211,23 @@ function pinTip(session, pin, config) {
 /**
  * The hint for ordinary use, or null when the work is best done directly. Measured: a
  * worker reads some 20,000 tokens or more before it does anything, so only two cases pay
- * off: large jobs taken over from Opus by a much cheaper model, and tasks too hard for
- * this session's model.
+ * off: large jobs taken over from Opus by a much cheaper model, and tasks that proved too
+ * hard for this session's model. One that only looks hard gets no hint, except in performance mode.
  * `main` is null until Claude Code has reported the session model.
  */
 function worthwhile(c, failed, why, main, config, consulted, attempts) {
   const strong = config.models.heavy;
-  if (c.tier === 'heavy' || failed) {
+  if (failed || (c.tier === 'heavy' && c.mode === 'performance')) {
     if (main && RANK[main] >= RANK[strong]) return null;
     const when = main ? '' : `If this session runs on a weaker model than ${title(strong)}: `;
-    if (failed && consulted) return `AutoRoute: this still does not work after a diagnosis. ${when}hand it to ${workerFor(strong)} now and say what was tried. ${FORMAT}`;
+    if (failed && consulted) return `AutoRoute: this still does not work after a diagnosis. ${when}hand it to ${workerFor(strong)} now and say what was tried. ${FORMAT}${consulted.text}`;
     if (failed && attempts) return `AutoRoute: earlier attempts did not work. ${when}get a diagnosis from ${advisorFor(strong)} before another attempt. ${CONSULT}`;
     if (failed) return `AutoRoute: you were told this did not work. ${when}make one careful fix and run the check; if it still fails, get a diagnosis from ${advisorFor(strong)}. ${CONSULT}`;
-    if (c.mode === 'performance') return `AutoRoute: this looks hard (${why}). ${when}the user wants the hard part handed to ${workerFor(strong)} right away. ${FORMAT}`;
-    return `AutoRoute: this looks hard (${why}). ${when}it is tried here first, because that is often enough and costs far less. If two different fixes fail or the cause stays unexplained, get a diagnosis from ${advisorFor(strong)}; ${workerFor(strong)} takes over only if that is not enough.`;
+    return `AutoRoute: this looks hard (${why}). ${when}the user wants the hard part handed to ${workerFor(strong)} right away. ${FORMAT}`;
   }
   if (!goesLight(c, config.models, main)) return null;
   const worker = workerFor(config.models.light);
-  return `AutoRoute: this is a large job. ${main ? 'The' : 'If this session runs on Opus or Fable, the'} user wants it handed to a single ${worker}, which does this kind of work for far less. The exceptions are parts that need difficult judgement.${main ? '' : ' On Sonnet or Haiku it is done directly.'} ${FORMAT}`;
+  return `AutoRoute: this is a large job. ${main ? 'The' : 'If this session runs on Opus or Fable, the'} user wants it handed to a single ${worker}, which does this kind of work for far less. The exceptions are parts that need difficult judgement.${main ? '' : ' On Sonnet or Haiku it is done directly.'} ${BRIEF}`;
 }
 
 function onAgentReport(agentId, text, session, config) {
@@ -187,7 +238,21 @@ function onAgentReport(agentId, text, session, config) {
   // A crashed agent may never fire SubagentStop. Free its slot here.
   if (died && session.isActive(agentId)) finish(session, agentId, outcome === 'failed' ? 'error' : 'stopped', text);
   if (!config.enabled) return null;
-  return nextStep(agentId, rec, died ? { status: outcome === 'failed' ? 'error' : 'stopped' } : parseStatus(text), config, family(session.get('meta', 'main')?.model));
+  return offerNext(agentId, rec, died ? { status: outcome === 'failed' ? 'error' : 'stopped' } : parseStatus(text), session, config);
+}
+
+/** A next step that starts or resumes a worker is a routing decision. */
+function offerNext(agentId, rec, result, session, config) {
+  const hint = nextStep(agentId, rec, result, config, family(session.get('meta', 'main')?.model));
+  if (/^(partial|error)$/.test(result?.status)) {
+    // Each resume pays for the worker's whole context again, so one that never finishes is not resumed for ever.
+    const told = session.get('resumes', agentId)?.told ?? 0;
+    if (told >= config.maxEscalations && !config.shadow) return `AutoRoute: agent ${agentId} (${rec.alias}) has stopped without finishing again, and the limit of ${config.maxEscalations} resume(s) is used up. Do not resume it. The remaining options are finishing it here or asking the user.`;
+    if (!config.shadow) session.put('resumes', agentId, { ts: Date.now(), told: told + 1 });
+    return decide(hint, { e: 'next', model: rec.alias, domain: null, confidence: null, reason: `the worker ended with ${result.status}` }, session, config, { would: 'resume' });
+  }
+  if (!hint?.includes('Next worker: ')) return config.shadow ? null : hint;
+  return decide(hint, { e: 'next', model: rec.alias, domain: null, confidence: null, reason: 'the worker asked for escalation' }, session, config);
 }
 
 function nextStep(agentId, rec, result, config, main) {
@@ -244,6 +309,13 @@ function admit(input, call, session, config) {
     return refuse('budget', `${config.maxAgentsPerPrompt} workers were already started for this request. Finish the rest here or ask the user.`);
   }
 
+  // Repeated prompts start the count per prompt again, so what AutoRoute itself suggested has a limit for the session.
+  const suggested = isOpus(alias) && !session.get('meta', 'turn')?.asked && Boolean(session.get('meta', 'suggested'));
+  if (suggested && atLimit(session.started(), config)) {
+    session.put('meta', 'limit', { ts: Date.now() });
+    return refuse('opus', limitText(config));
+  }
+
   const estimate = session.get('meta', 'estimate');
   const why = head.why ?? estimate?.why ?? 'chosen by Claude';
   const launch = {
@@ -251,6 +323,7 @@ function admit(input, call, session, config) {
     type: call.subagent_type,
     alias,
     depth,
+    suggested,
     why,
     task: head.task,
     from: head.from,
@@ -274,10 +347,11 @@ function admit(input, call, session, config) {
   if (blocked) return refuse(...blocked);
   session.put('pending', input.tool_use_id, launch);
   session.put('launches', input.tool_use_id, launch);
+  dropShadows(session); // from here on there is help
   // Once Opus is on it the count starts again; still stuck after a diagnosis means a full worker.
   const rounds = takesOver(call.subagent_type, config) && session.get('meta', 'rounds');
   if (rounds) session.put('undo', input.tool_use_id, rounds);
-  if (rounds) session.put('meta', 'rounds', { ...rounds, failed: 0, runs: 0, same: 0, fingerprint: null, told: false, consulted: name === ADVISOR || rounds.consulted });
+  if (rounds) session.put('meta', 'rounds', { ...rounds, failed: 0, runs: 0, same: 0, fingerprint: null, told: false, shadowed: false, consulted: name === ADVISOR || rounds.consulted });
   if (!config.announce) return null;
   const label = [head.task, head.from && 'escalation', why].filter(Boolean).join(' · ');
   return { systemMessage: `AutoRoute → ${title(alias)} (${name}): ${label}` };
@@ -309,7 +383,6 @@ export function onAgentResult(input, session, config) {
   if (background && !session.get('runs', res.agentId)?.stopped) {
     session.put('active', res.agentId, { ...rec, ts: session.get('active', res.agentId)?.ts ?? Date.now() });
   }
-  const main = family(session.get('meta', 'main')?.model);
   session.log({
     e: 'launch',
     agent: res.agentId,
@@ -326,7 +399,7 @@ export function onAgentResult(input, session, config) {
   }
   if (!background && config.enabled) {
     const status = session.get('reports', res.agentId)?.status ?? parseStatus((res.content ?? []).map((c) => c.text).join('\n'));
-    const hint = nextStep(res.agentId, rec, status, config, main);
+    const hint = offerNext(res.agentId, rec, status, session, config);
     if (hint) Object.assign(out, context('PostToolUse', hint));
   }
   return Object.keys(out).length ? out : null;
@@ -354,6 +427,8 @@ function begin(input, session, config) {
   session.put('runs', id, { ts: Date.now(), stopped: false });
   session.log({ e: 'start', agent: id, resumed });
   if (resumed) return null;
+  // Kept for the limits: a foreground worker that fails or is stopped never gets a launch result.
+  session.put('starts', id, { ts: rec.ts ?? Date.now(), suggested: rec.suggested });
 
   // While several calls wait, forward every report they name. Each one is labelled
   // with its agent ID, and a worker uses only the IDs in its own [autoroute] line.
@@ -451,15 +526,20 @@ export function onCommand(input, session, config) {
   // The shell timeout moves a slow script to the background: that run got nowhere, though its result is unknown.
   const timedOut = Boolean(input.tool_response?.timedOutAfterMs);
   // stopped by the user or started in the background: proves nothing
-  if (input.is_interrupt || (input.tool_response?.backgroundTaskId && !timedOut) || !watched(input, session, config)) return null;
+  if (input.is_interrupt || (input.tool_response?.backgroundTaskId && !timedOut)) return null;
+  if (config.enabled && config.shadow && !timedOut) passedAlone(input, session);
+  if (!watched(input, session, config)) return null;
   return session.lock(() => countRun(input, session, config, timedOut));
 }
 
-function countRun(input, session, config, timedOut) {
+function shellResult(input) {
   const res = input.tool_response ?? input.error; // a failed command reports its output as `error`
   const output = typeof res === 'string' ? res : `${res?.stdout ?? ''}\n${res?.stderr ?? ''}`;
-  const errored = input.hook_event_name === 'PostToolUseFailure';
-  const command = input.tool_input?.command;
+  return { command: input.tool_input?.command, output, errored: input.hook_event_name === 'PostToolUseFailure' };
+}
+
+function countRun(input, session, config, timedOut) {
+  const { command, output, errored } = shellResult(input);
   const runs = runsCode(command);
   const wrote = shellEdits(command, input.cwd, rootOf(input));
   const key = roundsKey(input);
@@ -526,14 +606,16 @@ function stuckHint(now, failed, session, config, input) {
       : now.runs >= config.stuckAfter * 2 + 1
         ? `${now.runs} script runs in a row have led to no change in the project`
         : null;
-  if (!what || now.told) return null;
+  if (!what || now.told || (config.shadow && now.shadowed)) return null;
   now.told = true;
-  session.log({ e: circuit ? 'circuit' : 'stuck' });
-  if (input.agent_id) return `AutoRoute: ${what}. Stop trying. Report what you tried and what each attempt showed, and end with AUTOROUTE_STATUS: escalate.`;
+  now.shadowed = config.shadow; // recorded once, not again after every message
+  const record = { e: circuit ? 'circuit' : 'stuck', model: modelOf(input, session) ?? 'unknown', domain: session.get('meta', 'estimate')?.domain ?? null, confidence: null, reason: what };
+  const say = (hint, would) => decide(hint, record, session, config, { agent: input.agent_id, would });
+  if (input.agent_id) return say(`AutoRoute: ${what}. Stop trying. Report what you tried and what each attempt showed, and end with AUTOROUTE_STATUS: escalate.`, 'escalate');
   const strong = config.models.heavy;
   const when = modelOf(input, session) ? '' : `If this session runs on a weaker model than ${title(strong)}: `;
-  if (!now.consulted) return `AutoRoute: ${what}. ${when}Before another attempt, the user wants a diagnosis from ${advisorFor(strong)}. ${CONSULT}`;
-  return `AutoRoute: ${what}, also after the diagnosis. ${when}The user wants ${workerFor(strong)} to take over instead of another attempt here. Its prompt also says what was tried. ${FORMAT}`;
+  if (!now.consulted) return say(`AutoRoute: ${what}. ${when}Before another attempt, the user wants a diagnosis from ${advisorFor(strong)}. ${CONSULT}`);
+  return say(`AutoRoute: ${what}, also after the diagnosis. ${when}The user wants ${workerFor(strong)} to take over instead of another attempt here. Its prompt also says what was tried. ${FORMAT}${diagnosis(session).text}`);
 }
 
 // ---------------------------------------------------------------- file conflicts

@@ -70,7 +70,8 @@ test('routing and the band', async ($, on) => {
   release!()
   for (let i = 0; i < 2000 && toasts.length === before; i++) await Promise.resolve()
   expect(toasts[before]).toMatch(/a tip/)
-  expect(await say('fix the race condition in save()')).toBe('from node')
+  // a hard task is tried here first, so it does not wait either
+  expect(await say('fix the race condition in save()')).toBeUndefined()
   file = '{"delegate":"tier"}'
   await say('animate the door')
 

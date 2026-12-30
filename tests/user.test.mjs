@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sandbox } from './helpers.mjs';
-import { FAILED_BEFORE } from '../plugins/autoroute/lib/tier.mjs';
+import { failedBefore } from '../plugins/autoroute/lib/tier.mjs';
 
 const haiku = async (t, model = 'claude-haiku-5-5') => {
   const s = sandbox(t);
@@ -10,8 +10,8 @@ const haiku = async (t, model = 'claude-haiku-5-5') => {
 };
 
 test('common ways of saying a fix failed are noticed', () => {
-  for (const p of ["that didn't work, same error", 'same error again', 'you broke it', 'still the same problem']) assert.match(p, FAILED_BEFORE, p);
-  for (const p of ['show the same error message to all users', 'add a page that still works without javascript']) assert.doesNotMatch(p, FAILED_BEFORE, p);
+  for (const p of ["that didn't work, same error", 'same error again', 'you broke it', 'still the same problem']) assert.equal(failedBefore(p), true, p);
+  for (const p of ['show the same error message to all users', 'add a page that still works without javascript']) assert.equal(failedBefore(p), false, p);
 });
 
 test('with nothing tried yet, one fix comes before the advisor', async (t) => {
@@ -35,7 +35,8 @@ test('no cheap-model tip for risky work', async (t) => {
   }
 });
 
-test('the hard-task note names the advisor', async (t) => {
+test('a hard task waits until it proves too hard: then the advisor is named', async (t) => {
   const s = await haiku(t);
-  assert.match(s.ctx(await s.prompt('find and fix the race condition in the pool')), /opus-advisor/);
+  assert.equal(s.ctx(await s.prompt('find and fix the race condition in the pool')), '');
+  assert.match(s.ctx(await s.prompt('it is still broken')), /opus-advisor/);
 });

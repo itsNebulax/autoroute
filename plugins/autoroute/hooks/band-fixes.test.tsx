@@ -45,3 +45,50 @@ test('the first message after /model is sorted for the new model', async ($, on)
   s.model = 'haiku'
   expect(await say($, 'animate the door')).toMatch(/opus-worker/)
 })
+
+const settle = async () => {
+  for (let i = 0; i < 2000; i++) await Promise.resolve()
+}
+
+test('a hand-over can be rated, in shadow mode too', async ($, on) => {
+  const s = fake(on)
+  on('clock.now', () => ({ value: 1 }))
+  on('tool.call', { tool: 'Agent' }, () => ({ result: {} as any }))
+  on('ui.render', ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>other band</Text>
+  })
+  on('fs.write', (_: any, e: any) => {
+    if (e.path.endsWith('config.json')) s.file = e.text
+    return { value: undefined }
+  })
+  const row = async () => {
+    await settle()
+    return $.ui.mount({ plugin: 'autoroute', component: 'AbovePrompt', props: { hasSurvey: false }, surface: 'desktop' } as any)
+  }
+
+  await say($, 'add a login page')
+  let ui = await row()
+  expect(await ui.find({ key: 'bad' })).toBeUndefined()
+  await ui.unmount()
+
+  await say($, 'animate the door')
+  ui = await row()
+  expect(await ui.find({ key: 'bad' })).toBeUndefined() // Claude may still do it itself
+  await ui.unmount()
+  await $.tool.call({ tool: 'Agent', description: 'd', prompt: 'p', subagent_type: 'autoroute:opus-worker' } as any)
+  ui = await row()
+  await ui.press({ key: 'bad' })
+  expect(JSON.parse(s.file)).toEqual({ delegate: 'tier', feedback: { large: 0, visual: 1 } })
+  expect(await ui.find({ key: 'bad' })).toBeUndefined()
+  await ui.unmount()
+
+  s.file = '{"shadow":true,"feedback":{"large":2}}'
+  s.model = 'opus'
+  expect(await say($, 'add tests to every module in src')).toBeUndefined()
+  ui = await row()
+  expect((await ui.find({ type: 'Text', text: /shadow/ }))?.text).toBe('Opus, this session (shadow: Haiku for a large job)')
+  await ui.press({ key: 'good' })
+  expect(JSON.parse(s.file).feedback).toEqual({ large: 1, visual: 0 })
+  await ui.unmount()
+})

@@ -18,6 +18,9 @@ export const DEFAULTS = Object.freeze({
   maxParallel: 4,
   maxEscalations: 2,
   maxAgentsPerPrompt: 12,
+  maxOpusPerSession: 4,
+  shadow: false,
+  feedback: { large: 0, visual: 0 },
   models: { light: 'haiku', standard: 'sonnet', heavy: 'opus' },
   rules: { light: [], standard: [], heavy: [] },
   oss: { enabled: false, profiles: [], endpoints: {} },
@@ -43,10 +46,17 @@ export const SETTINGS = {
   maxParallel: { parse: int(1, 16), hint: '1-16' },
   maxEscalations: { parse: int(0, 3), hint: '0-3' },
   maxAgentsPerPrompt: { parse: int(1, 50), hint: '1-50' },
+  maxOpusPerSession: { parse: int(0, 50), hint: '0-50 Opus starts AutoRoute may suggest, 0 is no limit' },
+  shadow: { parse: bool, hint: 'on | off' },
+  'feedback.large': { parse: int(0, 6), hint: '0-6, "not needed" ratings of large-job hand-overs' },
+  'feedback.visual': { parse: int(0, 6), hint: '0-6, the same for 3D and animation' },
   'models.light': { parse: oneOf(MODELS), hint: MODELS.join(' | ') },
   'models.standard': { parse: oneOf(MODELS), hint: MODELS.join(' | ') },
   'models.heavy': { parse: oneOf(MODELS), hint: MODELS.join(' | ') },
 };
+
+/** The stored count after one rating. "Good call" only takes back earlier "not needed" ratings. */
+export const rated = (count, good) => Math.max(0, Math.min(6, count + (good ? -1 : 1)));
 
 const get = (obj, key) => key.split('.').reduce((o, k) => o?.[k], obj);
 export function setKey(obj, key, value) {

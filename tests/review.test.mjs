@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sandbox } from './helpers.mjs';
-import { kindOf } from '../plugins/autoroute/lib/classify.mjs';
-import { FAILED_BEFORE } from '../plugins/autoroute/lib/tier.mjs';
+import { failedBefore, fastRoute } from '../plugins/autoroute/lib/tier.mjs';
 import { checkFailed, isTestFile } from '../plugins/autoroute/lib/stuck.mjs';
 
+const toOpus = (p) => fastRoute(p, { delegate: 'tier' }, 'sonnet').note ?? '';
+
 test('ordinary messages that mention render or blender stay', () => {
-  for (const p of ['fix the typo in the render function', 'the page renders twice, fix it', 'add a link to the Blender docs in the README']) assert.equal(kindOf(p), null, p);
-  for (const p of ['render the scene', 'animate the door', 'make a 3d model of a chair']) assert.ok(kindOf(p), p);
+  for (const p of ['fix the typo in the render function', 'the page renders twice, fix it', 'add a link to the Blender docs in the README']) assert.doesNotMatch(toOpus(p), /opus/, p);
+  for (const p of ['render the scene', 'animate the door', 'make a 3d model of a chair']) assert.match(toOpus(p), /opus/, p);
 });
 
 test('"does not work yet" is not a retry', () => {
-  assert.doesNotMatch('the export does not work yet, can you implement it?', FAILED_BEFORE);
-  assert.match('that did not fix it either', FAILED_BEFORE);
+  assert.equal(failedBefore('the export does not work yet, can you implement it?'), false);
+  assert.equal(failedBefore('that did not fix it either'), true);
 });
 
 test('a silent successful check counts as passed', () => {

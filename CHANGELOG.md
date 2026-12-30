@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.3.0
+
+[Measured](docs/MEASUREMENTS.md#version-230-against-220-210-and-no-plugin) with two or three runs per task.
+
+- Messages are sorted by a small model that comes with the plugin, instead of word lists. It runs on your computer and calls no AI model.
+- `delegate tier` no longer sends interface, gameplay or bug work to a stronger model. In our runs that cost 5 to 8 times more on small tasks Haiku solved alone. It can help: on one race condition only the hand-over passed (2 of 2 runs), though the failing runs missed only one case, releasing twice in a row while a caller waits, and passed the rest. Ask for it with `route:opus`. 3D work, your `heavy` rules and large jobs are still handed over.
+- A large job from Opus cost $0.127, against $0.143 with 2.2.0: `haiku-worker` runs at low effort and gets a shorter note.
+- Large jobs that touch customer data, keys, logins or similar are not handed to Haiku. A script, a question or a complaint about all files is no large job.
+- In the default mode a task that only looks hard gets no note any more, so it does not wait for Node. Stuck detection and "still broken" are unchanged. A task without checks that stays unexplained is no longer pointed to the advisor by itself.
+- `auto` mode no longer switches to `performance` after two escalations: that kept sending later messages to Opus. Set `performance` yourself if you want it.
+- `maxOpusPerSession` (default 4) limits the Opus starts AutoRoute suggests in one session. Before, only each prompt had a limit. Workers that fail or are stopped count, starts you ask for do not. A worker that keeps stopping without finishing is suggested for a resume at most `maxEscalations` times.
+- `shadow` records hand-overs, stuck hints and resumes without sending them, and turns open-source tool hints off. `stats` and `status` show the counts.
+- Buttons to rate a hand-over. Repeated "not needed" ratings make AutoRoute a little surer first; `/autoroute:config reset feedback` clears them.
+- Each routing decision is recorded with its reason, without prompt text.
+- `delegate tier`: 3D work is handed over only when 3D itself is likely. Some real 3D requests now stay, such as "create idle anims for the wolf boss".
+- After a diagnosis that did not help, the Opus worker also gets the advisor's report. Before, it got only the failed attempts and their files.
+- The changes from "a task that only looks hard" on were checked with tests and recorded sessions, not with paid runs.
+- Some short 3D requests, such as "rig the dragon", and a 3D request buried in a long paste are not recognised.
+
 ## 2.2.0
 
 Mostly bug fixes. [Measured](docs/MEASUREMENTS.md#version-220-against-210-and-no-plugin): costs about the same as 2.1.0, and routing on 200 unseen messages is no more accurate (125 against 124).

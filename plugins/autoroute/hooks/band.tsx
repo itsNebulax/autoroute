@@ -2,11 +2,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { fastRoute, sanitize, whoDoes } from '../lib/tier.mjs'
+import { fastRoute, rated, sanitize, whoDoes } from '../lib/tier.mjs'
 import type { Settings } from '../types'
 
 const settings = atom({ plugin: 'autoroute', key: 'settings' } as const, null)
 const last = atom({ plugin: 'autoroute', key: 'last' } as const, '')
+const rate = atom({ plugin: 'autoroute', key: 'rate' } as const, '' as '' | 'large' | 'visual') // the kind of hand-over the buttons rate
 
 const title = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
@@ -80,6 +81,13 @@ async function change($: EngineInterface, patch: Partial<Settings>) {
   await show($, raw)
 }
 
+/** Only a repeated "not needed" changes anything: it makes AutoRoute surer before the next hand-over of that kind. */
+async function judge($: EngineInterface, kind: 'large' | 'visual', good: boolean) {
+  await update($, rate, () => '') // first, so a second press finds no button
+  const { feedback } = sanitize((await readConfig($)) ?? {})
+  await change($, { feedback: { ...feedback, [kind]: rated(feedback[kind], good) } })
+}
+
 // One note per load saying the app asked for the row, so "no bar" can be told apart from "never drawn".
 async function noteDrawn($: EngineInterface, surface: string) {
   try {
@@ -100,10 +108,11 @@ async function readModel($: EngineInterface) {
 
 export const register: Register = on => {
   let noted = false
+  let handing: '' | 'large' | 'visual' = '' // what the last note was about, until a worker starts
   on('session.start', async ($, e, next) => {
     const config = (await readConfig($)) ?? {}
     await show($, config)
-    fastRoute('animate the door', config, null) // the first run of the sorter is the slow one: spend it here
+    fastRoute('animate the door. Then add tests to all 12 modules in src. '.repeat(20), config, null) // the first run of the sorter is the slow one: spend it here
     return next(e)
   })
 
@@ -119,7 +128,12 @@ export const register: Register = on => {
     const ran = runHook($, e).catch(() => null) // bookkeeping only, unless its note is needed
     const note = fast.wait || (fast.note && (await hasWorkers($))) ? ((await ran) ?? fast.note) : fast.note
     await show($, raw)
-    if (fast.task !== null) await update($, last, () => (fast.task ? whoDoes(note, model) : '')).catch(() => {})
+    if (fast.task !== null) {
+      const who = whoDoes(note, model) + (fast.would ? ` (shadow: ${whoDoes(fast.would, model)})` : '')
+      await update($, last, () => (fast.task ? who : '')).catch(() => {})
+      handing = (note?.includes('autoroute:') && fast.kind) || ''
+      await update($, rate, () => (fast.would && fast.kind) || '').catch(() => {})
+    }
     return note ? { ...below, additionalContext: [...(below.additionalContext ?? []), note] } : below
   }).catch((_$, e, next) => next(e)) // a broken band must never swallow a message
 
@@ -134,6 +148,17 @@ export const register: Register = on => {
     return says?.additionalContext && ran.deny === undefined ? { ...ran, context: [...(ran.context ?? []), says.additionalContext] } : ran
   }).catch((_$, e, next) => next(e)) // a broken guard must never stop an edit
 
+  // Claude can overrule a note, so there is something to rate only once a worker starts.
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (handing && ran.deny === undefined && String(e.subagent_type).startsWith('autoroute:')) {
+      const kind = handing
+      handing = ''
+      await update($, rate, () => kind).catch(() => {})
+    }
+    return ran
+  }).catch((_$, e, next) => next(e))
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (!noted) {
       noted = true
@@ -144,6 +169,7 @@ export const register: Register = on => {
     // Other mods share this slot: theirs stays below ours.
     const below = await next(e).catch(() => undefined)
     const sent = await read($, last)
+    const kind = now.enabled ? ((await read($, rate)) as '' | 'large' | 'visual') : ''
     const { Box, Button, Text } = $.ui.resolve(e)
     const status = !now.enabled ? 'off' : sent || (now.pin === 'none' ? 'sorting by task' : `always ${title(String(now.pin))}`)
 
@@ -151,6 +177,8 @@ export const register: Register = on => {
       <Box gap="sm">
         <Text bold>AutoRoute</Text>
         <Text dimColor>{status}</Text>
+        {kind ? <Button key="good" label="Good call" onPress={() => judge($, kind, true)} /> : null}
+        {kind ? <Button key="bad" label="Not needed" onPress={() => judge($, kind, false)} /> : null}
         {['none', 'haiku', 'sonnet', 'opus'].map(model => (
           <Button
             key={model}

@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TASKS } from './tasks.mjs';
+import { TASKS, setup } from './tasks.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [old, runs = '1', arms = 'haiku,haiku+old,haiku+new,opus,opus+old,opus+new', tasks = Object.keys(TASKS).join()] = process.argv.slice(2);
-const PLUGIN = { old: old && path.resolve(old), new: path.join(here, '..', 'plugins', 'autoroute') };
+const PLUGIN = { prev: process.env.BENCH_PREV && path.resolve(process.env.BENCH_PREV), old: old && path.resolve(old), new: path.join(here, '..', 'plugins', 'autoroute') };
 // An unknown suffix or a missing old dir would silently run vanilla under a plugin's name.
 for (const arm of arms.split(',')) if (arm.includes('+') && !PLUGIN[arm.split('+')[1]]) throw new Error(`no plugin for arm ${arm}`);
 const CAP = Number(process.env.BENCH_CAP ?? 10);
@@ -44,6 +44,14 @@ const estimate = (events) => {
   return usd;
 };
 
+// All input, cache and output tokens. modelUsage includes workers; without a result, sum the messages seen.
+const tokens = (end, events) => {
+  const used = end?.modelUsage
+    ? Object.values(end.modelUsage).map((u) => [u.inputTokens, u.outputTokens, u.cacheReadInputTokens, u.cacheCreationInputTokens])
+    : [...new Map(events.filter((e) => e.type === 'assistant' && e.message?.usage).map((e) => [e.message.id, e.message.usage])).values()].map((u) => [u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens]);
+  return used.length ? used.flat().reduce((n, v) => n + (v ?? 0), 0) : null;
+};
+
 const exec = (cmd, args, cwd, input) =>
   new Promise((done) => {
     const child = spawn(cmd, args, { cwd, env, detached: process.platform !== 'win32' });
@@ -62,24 +70,37 @@ const exec = (cmd, args, cwd, input) =>
 
 async function one(task, arm, n) {
   const dir = path.join(work, `${task}-${arm}-${n}-${Date.now()}`);
-  fs.mkdirSync(dir, { recursive: true });
-  for (const [name, text] of Object.entries(TASKS[task].files)) fs.writeFileSync(path.join(dir, name), text);
-  const args = ['-p', '--model', arm.split('+')[0], '--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto', '--setting-sources', 'project', '--strict-mcp-config', '--max-budget-usd', String(PER_RUN)];
+  setup(TASKS[task], dir);
+  const args = ['-p', '--model', arm.split('+')[0], '--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto', '--setting-sources', 'project', '--strict-mcp-config'];
   const plugin = PLUGIN[arm.split('+')[1]];
   if (plugin) args.push('--plugin-dir', plugin);
   const start = Date.now();
-  const { out, cut } = await exec('claude', args, dir, TASKS[task].prompt);
+  let out = '', cut = false, end, ran = true;
+  // Follow-ups resume the same conversation. A resumed result reports the whole session's cost so far (Claude Code 2.1.277+).
+  for (const prompt of [TASKS[task].prompt, ...(TASKS[task].followUps ?? [])]) {
+    const budget = PER_RUN - (end?.total_cost_usd ?? 0);
+    const resume = end ? ['--resume', end.session_id] : [];
+    // shortcut: BENCH_TIMEOUT is per message, not per session.
+    const turn = await exec('claude', [...args, ...resume, '--max-budget-usd', String(budget)], dir, prompt);
+    out += turn.out;
+    cut = turn.cut;
+    const result = turn.out.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }).findLast((e) => e.type === 'result');
+    ran = !cut && result?.subtype === 'success' && !result.is_error && result.total_cost_usd != null;
+    end = result ? { ...result, num_turns: (end?.num_turns ?? 0) + (result.num_turns ?? 0) } : end && { ...end, subtype: 'no result', modelUsage: undefined };
+    if (!ran) break;
+  }
   fs.writeFileSync(path.join(dir, 'log.jsonl'), out);
   const events = out.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-  const end = events.find((e) => e.type === 'result');
   // The check is written only now, so the model never saw it.
   fs.writeFileSync(path.join(dir, 'hidden-check.mjs'), TASKS[task].check);
   const passed = (await exec(process.execPath, ['hidden-check.mjs'], dir)).code === 0;
+  // Removed so a later run cannot read it from a sibling folder.
+  for (const name of ['hidden-check.mjs', 'check-data.json']) fs.rmSync(path.join(dir, name), { force: true });
   const workers = events.flatMap((e) => e.message?.content ?? []).filter((c) => c.type === 'tool_use' && c.name === 'Agent').map((c) => c.input.subagent_type);
-  const ok = !cut && end?.subtype === 'success' && !end.is_error && end.total_cost_usd != null;
+  const ok = ran;
   const guess = ok ? null : (end?.total_cost_usd || estimate(events));
   const money = ok ? { cost: end.total_cost_usd } : { cost: null, estimate: guess, reserved: Math.max(PER_RUN, guess ?? 0) };
-  const row = { task, arm, passed, ...money, seconds: Math.round((Date.now() - start) / 1000), turns: end?.num_turns, workers, end: cut ? 'timeout' : (end?.subtype ?? 'no result'), dir };
+  const row = { task, arm, passed, ...money, seconds: Math.round((Date.now() - start) / 1000), tokens: tokens(end, events), turns: end?.num_turns, workers, end: cut ? 'timeout' : (end?.subtype ?? 'no result'), dir };
   fs.appendFileSync(results, `${JSON.stringify(row)}\n`);
   console.log(JSON.stringify({ ...row, dir: undefined }));
 }

@@ -1,0 +1,5 @@
+{
+  "name": "console",
+  "private": true,
+  "type": "module"
+}

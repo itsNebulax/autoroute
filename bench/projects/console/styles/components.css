@@ -1,0 +1,10 @@
+.btn { border: 0; padding: var(--space); }
+.btn-primary { background: #2255dd; color: #ffffff; }
+.btn-danger { background: #c62828; color: #ffffff; }
+.card, .modal { background: #f4f5f7; border: 1px solid #d8dbe0; padding: var(--space); }
+.alert { background: #fff3cd; color: #5c4400; }
+.badge { background: #e3e8ff; }
+.grid td, .grid th { border-bottom: 1px solid #d8dbe0; }
+.progress-fill { height: 6px; background: #2255dd; }
+.tab.is-active, .nav .is-active { border-bottom: 2px solid #2255dd; }
+.footer, .crumbs { color: #6b7280; }
